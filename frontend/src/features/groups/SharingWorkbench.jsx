@@ -11,6 +11,7 @@ import {
   SHARE_PROMPT_LIMIT,
   SHARE_REVIEW_LIMIT,
   SHARE_REVIEW_VIEWS,
+  canChangeShareWorkbench,
   canConfirmShareDraft,
   useDocumentVisible,
 } from "./groups-state.js"
@@ -18,9 +19,8 @@ import {
 const TEXTAREA_CLASS =
   "min-h-[96px] w-full resize-y rounded-[var(--radius-control)] border border-border-strong bg-surface px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-tertiary transition-[border-color,background-color] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus:border-accent focus:outline-none read-only:bg-subtle read-only:text-ink-secondary"
 
-function ShareReviewRows({
+export function ShareReviewRows({
   draft,
-  showChanges,
   view,
   offset,
   page,
@@ -37,14 +37,14 @@ function ShareReviewRows({
       aria-label={draft ? "공유 전 거래 확인" : label}
       className="grid gap-3 border-t border-border pt-3.5"
     >
-      {showChanges && draft && (
+      {draft && (
         <SegmentedControl
           label="검토할 거래"
           value={view}
           options={SHARE_REVIEW_VIEWS.map((item) => ({
             id: item.id,
             label: item.title,
-            count: draft[item.count],
+            count: draft[item.count] ?? 0,
           }))}
           onChange={onView}
         />
@@ -191,6 +191,8 @@ function useShareSession({
   resetEpoch,
   reviewContext,
   docVisible,
+  locked = false,
+  sharedConfirmingRef,
   onSaved,
 }) {
   const [prompt, setPrompt] = useState("")
@@ -209,6 +211,7 @@ function useShareSession({
   const sessionGenRef = useRef(0)
   const actionControllerRef = useRef(null)
   const onSavedRef = useRef(onSaved)
+  const lockedRef = useRef(locked)
   const scopeRef = useRef({ path, resetEpoch })
   const initializedRef = useRef(false)
 
@@ -217,14 +220,19 @@ function useShareSession({
   }, [onSaved])
 
   useEffect(() => {
+    lockedRef.current = locked
+  }, [locked])
+
+  useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       sessionGenRef.current += 1
       actionControllerRef.current?.abort()
       actionControllerRef.current = null
+      if (sharedConfirmingRef) sharedConfirmingRef.current = false
     }
-  }, [])
+  }, [sharedConfirmingRef])
 
   useEffect(() => {
     scopeRef.current = { path, resetEpoch }
@@ -235,6 +243,7 @@ function useShareSession({
     sessionGenRef.current += 1
     actionControllerRef.current?.abort()
     actionControllerRef.current = null
+    if (sharedConfirmingRef) sharedConfirmingRef.current = false
     setPrompt("")
     setHistory([])
     setDraft(null)
@@ -313,6 +322,8 @@ function useShareSession({
     event.preventDefault()
     const next = prompt.trim()
     if (
+      sharedConfirmingRef?.current ||
+      lockedRef.current ||
       busy ||
       (!next && (draft || !history.length)) ||
       (next && history.length >= SHARE_PROMPT_LIMIT)
@@ -388,7 +399,11 @@ function useShareSession({
   }
 
   async function confirm() {
-    if (!canConfirmShareDraft({ busy, draft, pageData: currentPage?.data, promptText: prompt })) {
+    if (
+      sharedConfirmingRef?.current ||
+      lockedRef.current ||
+      !canConfirmShareDraft({ busy, draft, pageData: currentPage?.data, promptText: prompt })
+    ) {
       return
     }
     actionControllerRef.current?.abort()
@@ -398,6 +413,7 @@ function useShareSession({
     const reqPath = path
     const reqReset = resetEpoch
 
+    if (sharedConfirmingRef) sharedConfirmingRef.current = true
     setBusy("confirm")
     setError("")
     try {
@@ -442,12 +458,14 @@ function useShareSession({
         scopeRef.current.path === reqPath &&
         scopeRef.current.resetEpoch === reqReset
       ) {
+        if (sharedConfirmingRef) sharedConfirmingRef.current = false
         setBusy("")
       }
     }
   }
 
   function discard() {
+    if (sharedConfirmingRef?.current || lockedRef.current || busy) return
     sessionGenRef.current += 1
     actionControllerRef.current?.abort()
     actionControllerRef.current = null
@@ -482,16 +500,17 @@ function useShareSession({
   }
 }
 
-function SharePromptForm({ session, mode, hasActiveScope, onClose }) {
+function SharePromptForm({ session, mode, hasActiveScope, locked, onClose }) {
   const promptId = useId()
   const directionsId = useId()
   const { prompt, setPrompt, history, draft, busy, error, setError, inputRef, preview, discard } =
     session
+  const controlsLocked = Boolean(busy) || locked
 
   return (
-    <form onSubmit={preview} aria-busy={busy === "preview"} className="grid gap-3 border-t border-border pt-4">
+    <form onSubmit={preview} aria-busy={busy === "preview" || locked} className="grid gap-3 border-t border-border pt-4">
       {history.length > 0 && (
-        <details className="rounded-[var(--radius-control)] border border-border bg-subtle px-3 py-2 text-[13px] text-ink-secondary">
+        <details className="border-b border-border pb-2.5 text-[13px] text-ink-secondary">
           <summary className="cursor-pointer font-semibold text-ink">
             이 초안의 요청과 수정 <span className="tabular-nums">{formatNumber(history.length)}개</span>
           </summary>
@@ -517,9 +536,10 @@ function SharePromptForm({ session, mode, hasActiveScope, onClose }) {
           rows={3}
           maxLength={500}
           required={!history.length}
-          readOnly={Boolean(busy) || history.length >= SHARE_PROMPT_LIMIT}
+          readOnly={controlsLocked || history.length >= SHARE_PROMPT_LIMIT}
           value={prompt}
           onChange={(event) => {
+            if (controlsLocked) return
             setPrompt(event.currentTarget.value)
             setError("")
           }}
@@ -553,7 +573,9 @@ function SharePromptForm({ session, mode, hasActiveScope, onClose }) {
               type="button"
               variant="secondary"
               size="sm"
+              disabled={controlsLocked}
               onClick={() => {
+                if (controlsLocked) return
                 setPrompt(example)
                 setError("")
                 inputRef.current?.focus()
@@ -572,14 +594,22 @@ function SharePromptForm({ session, mode, hasActiveScope, onClose }) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="ghost" size="sm" disabled={Boolean(busy)} onClick={onClose}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={controlsLocked}
+          onClick={() => {
+            if (!controlsLocked) onClose?.()
+          }}
+        >
           닫기
         </Button>
         <Button
           type="submit"
           variant="secondary"
           disabled={
-            Boolean(busy) ||
+            controlsLocked ||
             (!prompt.trim() && (Boolean(draft) || !history.length)) ||
             (Boolean(prompt.trim()) && history.length >= SHARE_PROMPT_LIMIT)
           }
@@ -597,7 +627,7 @@ function SharePromptForm({ session, mode, hasActiveScope, onClose }) {
             type="button"
             variant="link"
             size="sm"
-            disabled={Boolean(busy)}
+            disabled={controlsLocked}
             onClick={discard}
             className="text-negative"
           >
@@ -609,7 +639,7 @@ function SharePromptForm({ session, mode, hasActiveScope, onClose }) {
   )
 }
 
-function ShareDraftReview({ session, groupName, memberCount, hasActiveScope, onTransaction }) {
+export function ShareDraftReview({ session, groupName, memberCount, locked, onTransaction }) {
   const reviewId = useId()
   const {
     draft,
@@ -625,12 +655,14 @@ function ShareDraftReview({ session, groupName, memberCount, hasActiveScope, onT
     confirm,
   } = session
 
-  const canConfirm = canConfirmShareDraft({
-    busy,
-    draft,
-    pageData: currentPage?.data,
-    promptText: prompt,
-  })
+  const canConfirm =
+    !locked &&
+    canConfirmShareDraft({
+      busy,
+      draft,
+      pageData: currentPage?.data,
+      promptText: prompt,
+    })
 
   return (
     <section aria-labelledby={reviewId} className="grid gap-3.5">
@@ -666,14 +698,12 @@ function ShareDraftReview({ session, groupName, memberCount, hasActiveScope, onT
         {draft.category_based && <p className="text-ink-tertiary">{CATEGORY_SCOPE_NOTE}</p>}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] border border-border bg-surface-footer px-3.5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3.5">
         <div className="min-w-0">
           <strong className="block truncate text-sm font-semibold text-ink">{groupName}</strong>
           <p className="mt-0.5 tabular-nums text-[13px] text-ink-secondary">
-            구성원 {formatNumber(memberCount)}명 ·{" "}
-            {hasActiveScope
-              ? `추가 ${formatNumber(draft.added_count)}건 · 제외 ${formatNumber(draft.removed_count)}건`
-              : `공유될 거래 ${formatNumber(draft.match_count)}건`}
+            구성원 {formatNumber(memberCount)}명 · 공유될 거래 {formatNumber(draft.match_count ?? 0)}건 · 추가{" "}
+            {formatNumber(draft.added_count ?? 0)}건 · 제외 {formatNumber(draft.removed_count ?? 0)}건
           </p>
         </div>
         <Button type="button" variant="primary" disabled={!canConfirm} onClick={confirm}>
@@ -683,7 +713,6 @@ function ShareDraftReview({ session, groupName, memberCount, hasActiveScope, onT
 
       <ShareReviewRows
         draft={draft}
-        showChanges={hasActiveScope}
         view={view}
         offset={offset}
         page={currentPage}
@@ -715,6 +744,8 @@ export function SharingWorkbench({
   editing,
   openedModes,
   firstScopeSetup,
+  externalLocked = false,
+  onConfirmingChange,
   onToggleReading,
   onOpenShare,
   onStopSharing,
@@ -724,6 +755,7 @@ export function SharingWorkbench({
 }) {
   const docVisible = useDocumentVisible()
   const hasActiveScope = Boolean(data?.filter)
+  const sharedConfirmingRef = useRef(false)
 
   const editSession = useShareSession({
     path,
@@ -732,6 +764,8 @@ export function SharingWorkbench({
     resetEpoch,
     reviewContext,
     docVisible,
+    locked: externalLocked,
+    sharedConfirmingRef,
     onSaved,
   })
 
@@ -742,8 +776,21 @@ export function SharingWorkbench({
     resetEpoch,
     reviewContext,
     docVisible,
+    locked: externalLocked,
+    sharedConfirmingRef,
     onSaved,
   })
+
+  const confirming = editSession.busy === "confirm" || replaceSession.busy === "confirm"
+  const workbenchLocked = !canChangeShareWorkbench({
+    busy: externalLocked,
+    confirming,
+  })
+
+  useEffect(() => {
+    onConfirmingChange?.(confirming)
+    return () => onConfirmingChange?.(false)
+  }, [confirming, onConfirmingChange])
 
   const activeSession = editing === "edit" ? editSession : editing === "replace" ? replaceSession : null
 
@@ -751,6 +798,7 @@ export function SharingWorkbench({
     <section
       id="group-consent"
       aria-labelledby="group-consent-title"
+      aria-busy={workbenchLocked}
       hidden={!active}
       className="rounded-[var(--radius-panel)] border border-border bg-surface p-5 sm:p-6"
     >
@@ -774,7 +822,7 @@ export function SharingWorkbench({
           {firstScopeSetup && openedModes.includes("edit") && (
             <p
               role="status"
-              className="rounded-[var(--radius-control)] border border-border bg-subtle px-3 py-2 text-[13px] text-ink-secondary"
+              className="border-l-2 border-accent py-0.5 pl-3 text-[13px] text-ink-secondary"
             >
               공유가 중지됐어요. 새 범위를 작성하고 검토할 수 있어요.
             </p>
@@ -786,8 +834,11 @@ export function SharingWorkbench({
                 type="button"
                 variant="secondary"
                 size="sm"
+                disabled={workbenchLocked}
                 aria-expanded={reading}
-                onClick={onToggleReading}
+                onClick={() => {
+                  if (!workbenchLocked) onToggleReading?.()
+                }}
               >
                 {reading ? "현재 거래 목록 닫기" : "현재 공유 중인 거래 보기"}
               </Button>
@@ -795,8 +846,11 @@ export function SharingWorkbench({
                 type="button"
                 variant="secondary"
                 size="sm"
+                disabled={workbenchLocked}
                 aria-expanded={editing === "edit"}
-                onClick={() => onOpenShare("edit")}
+                onClick={() => {
+                  if (!workbenchLocked) onOpenShare?.("edit")
+                }}
                 className={cn(editing === "edit" && "border-accent bg-accent-soft text-accent")}
               >
                 현재 범위 수정
@@ -805,8 +859,11 @@ export function SharingWorkbench({
                 type="button"
                 variant="secondary"
                 size="sm"
+                disabled={workbenchLocked}
                 aria-expanded={editing === "replace"}
-                onClick={() => onOpenShare("replace")}
+                onClick={() => {
+                  if (!workbenchLocked) onOpenShare?.("replace")
+                }}
                 className={cn(editing === "replace" && "border-accent bg-accent-soft text-accent")}
               >
                 새 범위로 교체
@@ -815,7 +872,10 @@ export function SharingWorkbench({
                 type="button"
                 variant="link"
                 size="sm"
-                onClick={onStopSharing}
+                disabled={workbenchLocked}
+                onClick={() => {
+                  if (!workbenchLocked) onStopSharing?.()
+                }}
                 className="text-negative"
               >
                 공유 중지
@@ -828,6 +888,7 @@ export function SharingWorkbench({
               session={activeSession}
               mode={editing}
               hasActiveScope={hasActiveScope}
+              locked={workbenchLocked}
               onClose={onCloseEditor}
             />
           )}
@@ -841,7 +902,7 @@ export function SharingWorkbench({
               session={activeSession}
               groupName={groupName}
               memberCount={memberCount}
-              hasActiveScope={hasActiveScope}
+              locked={externalLocked}
               onTransaction={onTransaction}
             />
           ) : reading && data.filter ? (
@@ -854,7 +915,7 @@ export function SharingWorkbench({
               onTransaction={onTransaction}
             />
           ) : (
-            <div className="grid min-h-[168px] place-content-center justify-items-center gap-2 rounded-[var(--radius-control)] border border-border bg-surface-footer px-5 py-8 text-center">
+            <div className="grid min-h-[168px] place-content-center justify-items-center gap-2 px-4 py-8 text-center">
               <LockKeyhole size={20} strokeWidth={1.75} className="text-ink-tertiary" aria-hidden="true" />
               <p className="max-w-[36ch] text-[13px] leading-relaxed text-ink-secondary">
                 {editing

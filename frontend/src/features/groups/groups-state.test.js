@@ -2,10 +2,13 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import React from "react"
 import {
+  canChangeShareWorkbench,
   canConfirmShareDraft,
+  canRenderGroupOverlays,
   formatGroupIsoTimestamp,
   formatGroupTimestamp,
   formatInvitationDeliveryNotice,
+  groupRoomScopeKey,
   leaveGroupDetail,
   retainedInviteLink,
   shouldKeepCachedTabData,
@@ -397,4 +400,127 @@ test("useGroupMetadata gates polling on visibility, wipes room on 403/404, keeps
   hook.unmount()
   assert.equal(intervals.size, 0)
   assert.equal(calls[5].signal.aborted, true)
+})
+
+test("useGroupMetadata direct refresh() skips fetching while document.hidden or visible=false and fetches on return to visible", async (t) => {
+  const originalWindow = globalThis.window
+  const originalDocument = globalThis.document
+
+  let nextTimerId = 1
+  const intervals = new Map()
+  const winListeners = new Map()
+  const docListeners = new Map()
+
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set())
+      winListeners.get(type).add(fn)
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn)
+    },
+    setInterval(fn, ms) {
+      const id = nextTimerId++
+      intervals.set(id, { fn, ms })
+      return id
+    },
+    clearInterval(id) {
+      intervals.delete(id)
+    },
+  }
+  globalThis.document = {
+    hidden: false,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set())
+      docListeners.get(type).add(fn)
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn)
+    },
+  }
+
+  t.after(() => {
+    globalThis.window = originalWindow
+    globalThis.document = originalDocument
+  })
+
+  const calls = []
+  const hook = mountHook(({ path, visible, userId }) =>
+    useGroupMetadata(path, {
+      visible,
+      userId,
+      pollMs: 10_000,
+      fetchMetadata: ({ path: reqPath, signal }) => {
+        const req = deferred()
+        calls.push({ reqPath, signal, req })
+        return req.promise
+      },
+    }),
+  )
+
+  // Initial visible load succeeds
+  const initial = hook.render({ path: "/groups/12", visible: true, userId: 4 })
+  assert.equal(calls.length, 1)
+  calls[0].req.resolve({ group: { id: 12, name: "모임", role: "owner" }, members: [] })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  hook.rerender()
+
+  // Simulate tab hidden while a late mutation tries to trigger direct refresh()
+  globalThis.document.hidden = true
+  const hiddenHook = hook.render({ path: "/groups/12", visible: false, userId: 4 })
+  hiddenHook.refresh()
+  assert.equal(calls.length, 1)
+
+  // Also test direct refresh() when visible prop hasn't flipped yet but document.hidden is true
+  const visiblePropStale = mountHook(({ path, visible, userId }) =>
+    useGroupMetadata(path, {
+      visible,
+      userId,
+      pollMs: 10_000,
+      fetchMetadata: ({ path: reqPath, signal }) => {
+        const req = deferred()
+        calls.push({ reqPath, signal, req })
+        return req.promise
+      },
+    }),
+  )
+  globalThis.document.hidden = false
+  const mountedSecond = visiblePropStale.render({ path: "/groups/13", visible: true, userId: 4 })
+  assert.equal(calls.length, 2)
+  calls[1].req.resolve({ group: { id: 13, name: "다른모임", role: "member" }, members: [] })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  visiblePropStale.rerender()
+
+  globalThis.document.hidden = true
+  mountedSecond.refresh()
+  assert.equal(calls.length, 2)
+
+  // Visibility returns -> visibilitychange triggers clean refresh()
+  globalThis.document.hidden = false
+  for (const fn of docListeners.get("visibilitychange") ?? []) fn()
+  assert.equal(calls.length, 3)
+
+  // Returning main hook to visible also triggers clean refresh()
+  hook.render({ path: "/groups/12", visible: true, userId: 4 })
+  assert.equal(calls.length, 4)
+
+  hook.unmount()
+  visiblePropStale.unmount()
+  assert.equal(initial.refresh !== undefined, true)
+})
+
+test("room scope key, overlay revocation gating, and workbench confirmation lock helpers", () => {
+  assert.equal(groupRoomScopeKey(7, 10), "7:10")
+  assert.notEqual(groupRoomScopeKey(7, 10), groupRoomScopeKey(7, 11))
+  assert.notEqual(groupRoomScopeKey(7, 10), groupRoomScopeKey(8, 10))
+  assert.equal(groupRoomScopeKey(7, undefined), "7:")
+
+  assert.equal(canRenderGroupOverlays(null), false)
+  assert.equal(canRenderGroupOverlays(undefined), false)
+  assert.equal(canRenderGroupOverlays({ group: { id: 7 } }), true)
+
+  assert.equal(canChangeShareWorkbench({ busy: false, confirming: false }), true)
+  assert.equal(canChangeShareWorkbench({ busy: true, confirming: false }), false)
+  assert.equal(canChangeShareWorkbench({ busy: false, confirming: true }), false)
+  assert.equal(canChangeShareWorkbench({ busy: true, confirming: true }), false)
 })

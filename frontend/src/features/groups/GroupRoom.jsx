@@ -15,6 +15,8 @@ import { GroupLabelForm, MembersPanel } from "./MembersPanel.jsx"
 import { SharingWorkbench } from "./SharingWorkbench.jsx"
 import {
   GROUP_ROLES,
+  canRenderGroupOverlays,
+  groupRoomScopeKey,
   leaveGroupDetail,
   useDocumentVisible,
   useGroupMetadata,
@@ -83,9 +85,9 @@ function PrivateTransactionDrawer({ id, active, docVisible, onClose, onCloseAuto
 }
 
 /**
- * Group workspace coordinating metadata polling, tabs, split-pane NL sharing, and read-only private inspection.
+ * Inner group workspace keyed by group and account so group or account switches reset all state synchronously.
  */
-export function GroupRoom({
+function GroupRoomBody({
   groupId,
   user,
   navigate,
@@ -122,6 +124,7 @@ export function GroupRoom({
   const [editing, setEditing] = useState(null)
   const [openedModes, setOpenedModes] = useState([])
   const [workbenchResetEpoch, setWorkbenchResetEpoch] = useState(0)
+  const [confirmingShare, setConfirmingShare] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [privateId, setPrivateId] = useState(null)
   const [action, setAction] = useState(null)
@@ -207,7 +210,7 @@ export function GroupRoom({
   )
 
   function showView(view) {
-    if (view === tab) return
+    if (confirmingShare || view === tab) return
     if (view !== "ledger") {
       privateOpenerRef.current = null
       setPrivateId(null)
@@ -219,7 +222,8 @@ export function GroupRoom({
     navigate(routeTarget(path, params), { scroll: false })
   }
 
-  function showScope(open) {
+  function showScope(open, { force = false } = {}) {
+    if (confirmingShare && !force) return
     const live = currentRoute()
     if (live.path !== path) return
     const params = new URLSearchParams(live.search)
@@ -236,6 +240,7 @@ export function GroupRoom({
   }
 
   function openShare(mode) {
+    if (confirmingShare || action) return
     setReading(false)
     setEditing((current) => (current === mode ? null : mode))
     setOpenedModes((current) => (current.includes(mode) ? current : [...current, mode]))
@@ -303,7 +308,7 @@ export function GroupRoom({
   }
 
   function leave() {
-    if (!data) return
+    if (!data || confirmingShare) return
     setAction({
       title: "그룹에서 나갈까요?",
       detail: leaveGroupDetail(data.group, data.members.length),
@@ -319,6 +324,7 @@ export function GroupRoom({
   }
 
   function stopSharing() {
+    if (confirmingShare) return
     setAction({
       title: "거래 공유를 중지할까요?",
       detail: "지금 공유 중인 내 거래가 이 그룹 장부에서 바로 빠져요.",
@@ -329,7 +335,7 @@ export function GroupRoom({
         if (signal?.aborted) return
         updateData({ filter: null, filter_summary: null, filter_category_based: false })
         resetWorkspaces()
-        showScope(false)
+        showScope(false, { force: true })
         changed(true)
         notify("거래 공유를 중지했어요.")
       },
@@ -339,6 +345,8 @@ export function GroupRoom({
   const handlePrivateCloseAutoFocus = useCallback((event) => {
     event.preventDefault()
   }, [])
+
+  const overlaysAllowed = canRenderGroupOverlays(data)
 
   return (
     <div className="grid min-w-0 gap-4">
@@ -377,11 +385,12 @@ export function GroupRoom({
               <button
                 ref={shareButtonRef}
                 type="button"
+                disabled={confirmingShare}
                 aria-expanded={scopeOpen}
                 aria-controls="group-consent"
                 onClick={() => showScope(!scopeOpen)}
                 className={cn(
-                  "inline-flex min-h-[38px] items-center gap-1.5 rounded-[var(--radius-control)] border px-3 text-[13px] font-semibold transition-[background-color,border-color,color] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  "inline-flex min-h-[38px] items-center gap-1.5 rounded-[var(--radius-control)] border px-3 text-[13px] font-semibold transition-[background-color,border-color,color] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] disabled:pointer-events-none disabled:opacity-50",
                   data.filter
                     ? "border-accent/30 bg-accent-soft text-accent hover:bg-accent-soft"
                     : "border-border-strong bg-surface text-ink-secondary hover:bg-hover hover:text-ink",
@@ -485,13 +494,17 @@ export function GroupRoom({
             editing={editing}
             openedModes={openedModes}
             firstScopeSetup={firstScopeSetup}
+            externalLocked={Boolean(action)}
+            onConfirmingChange={setConfirmingShare}
             onToggleReading={() => {
+              if (confirmingShare || action) return
               setReading((value) => !value)
               setEditing(null)
             }}
             onOpenShare={openShare}
             onStopSharing={stopSharing}
             onCloseEditor={() => {
+              if (confirmingShare || action) return
               setEditing(null)
               if (data.filter) shareButtonRef.current?.focus()
               else showScope(false)
@@ -503,7 +516,7 @@ export function GroupRoom({
                 filter_category_based: result.category_based,
               })
               resetWorkspaces()
-              showScope(false)
+              showScope(false, { force: true })
               changed(true)
               notify("이 범위의 거래를 공유했어요.")
             }}
@@ -551,31 +564,39 @@ export function GroupRoom({
           <section id="group-activity-view" aria-label="그룹 활동" hidden={tab !== "activity"}>
             <ActivityPanel path={path} revision={revision} active={tab === "activity"} />
           </section>
+
+          <ConfirmDialog
+            open={Boolean(action)}
+            action={action}
+            onClose={() => setAction(null)}
+            fallbackFocus={() =>
+              (tab === "members" ? manageHeadingRef : shareButtonRef).current?.focus()
+            }
+          />
+
+          {privateId && (
+            <PrivateTransactionDrawer
+              key={`${groupRoomScopeKey(groupId, userId)}:${privateId}`}
+              id={privateId}
+              active={overlaysAllowed && scopeOpen && tab === "ledger"}
+              docVisible={docVisible}
+              onClose={closePrivateTransaction}
+              onCloseAutoFocus={handlePrivateCloseAutoFocus}
+            />
+          )}
         </>
-      )}
-
-      <ConfirmDialog
-        open={Boolean(action)}
-        action={action}
-        onClose={() => setAction(null)}
-        fallbackFocus={() =>
-          (tab === "members" ? manageHeadingRef : shareButtonRef).current?.focus()
-        }
-      />
-
-      {privateId && (
-        <PrivateTransactionDrawer
-          id={privateId}
-          active={scopeOpen && tab === "ledger"}
-          docVisible={docVisible}
-          onClose={closePrivateTransaction}
-          onCloseAutoFocus={handlePrivateCloseAutoFocus}
-        />
       )}
     </div>
   )
 }
 
+/**
+ * Group room container keyed by both group ID and user ID to prevent cross-account or cross-group state leaks.
+ */
+export function GroupRoom(props) {
+  return <GroupRoomBody key={groupRoomScopeKey(props.groupId, props.user?.id)} {...props} />
+}
+
 export function GroupSpace(props) {
-  return <GroupRoom key={props.groupId} {...props} />
+  return <GroupRoom {...props} />
 }

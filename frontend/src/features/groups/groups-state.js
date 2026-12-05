@@ -73,6 +73,27 @@ export function shouldKeepCachedTabData(tab, hasMutation = false) {
 }
 
 /**
+ * Build a stable room scope key combining group ID and authenticated account ID.
+ */
+export function groupRoomScopeKey(groupId, userId) {
+  return `${groupId ?? ""}:${userId ?? ""}`
+}
+
+/**
+ * Return whether group room overlays (ConfirmDialog, PrivateTransactionDrawer) may remain mounted.
+ */
+export function canRenderGroupOverlays(roomData) {
+  return Boolean(roomData)
+}
+
+/**
+ * Return whether the sharing workbench allows mode/editor transitions or competing actions.
+ */
+export function canChangeShareWorkbench({ busy = false, confirming = false } = {}) {
+  return !busy && !confirming
+}
+
+/**
  * Return whether a failed resend still preserved a valid earlier pending invitation link.
  */
 export function retainedInviteLink(invitation) {
@@ -172,6 +193,7 @@ export function useGroupMetadata(
   const generationRef = useRef(0)
   const activeScopeRef = useRef({ path, userId })
   const fetchMetadataRef = useRef(fetchMetadata)
+  const pendingHiddenRefreshRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -186,8 +208,10 @@ export function useGroupMetadata(
 
   useEffect(() => {
     activeScopeRef.current = { path, userId }
+    pendingHiddenRefreshRef.current = false
     return () => {
       generationRef.current += 1
+      pendingHiddenRefreshRef.current = false
       if (pendingRef.current) {
         pendingRef.current.abort()
         pendingRef.current = null
@@ -197,6 +221,12 @@ export function useGroupMetadata(
 
   const refresh = useCallback(() => {
     if (!path) return
+    const docVisible = typeof document === "undefined" || !document.hidden
+    if (!visible || !docVisible) {
+      pendingHiddenRefreshRef.current = true
+      return
+    }
+    pendingHiddenRefreshRef.current = false
     if (pendingRef.current) {
       pendingRef.current.abort()
       pendingRef.current = null
@@ -290,7 +320,7 @@ export function useGroupMetadata(
         })
       },
     )
-  }, [path, userId])
+  }, [path, userId, visible])
 
   useEffect(() => {
     if (!path || !visible) return undefined

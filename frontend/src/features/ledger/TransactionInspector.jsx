@@ -10,6 +10,8 @@ import { ReviewStatusBadge } from "./RecentTransactions.jsx"
 const CONTROL_FIELD_CLASS =
   "h-10 w-full rounded-[var(--radius-control)] border border-border-strong bg-surface px-3 text-sm text-ink transition-[border-color,background-color] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus:border-accent focus:outline-none disabled:bg-subtle disabled:text-ink-tertiary"
 
+export const IMPACT_TOKEN_TTL_MS = 5 * 60 * 1000
+
 function SharingImpact({ impact }) {
   const headingRef = useRef(null)
 
@@ -109,6 +111,7 @@ function PaymentHistory({ row }) {
 function PrivateNotes({ row, onSaved }) {
   const noteId = useId()
   const tagsId = useId()
+  const controllerRef = useRef(null)
   const [metadata, setMetadata] = useState(row.private)
   const [note, setNote] = useState(row.private.note)
   const [tags, setTags] = useState(row.private.tags.join(", "))
@@ -121,6 +124,12 @@ function PrivateNotes({ row, onSaved }) {
     .filter(Boolean)
   const altered = note !== metadata.note || selectedTags.join(", ") !== metadata.tags.join(", ")
 
+  useEffect(() => {
+    return () => {
+      controllerRef.current?.abort()
+    }
+  }, [row.id])
+
   async function save(event) {
     event.preventDefault()
     setStatus("")
@@ -128,22 +137,27 @@ function PrivateNotes({ row, onSaved }) {
       setError("태그는 10개까지, 한 태그당 30자까지 입력할 수 있어요.")
       return
     }
+    controllerRef.current?.abort()
+    const controller = new AbortController()
+    controllerRef.current = controller
     setError("")
     setBusy(true)
     try {
       const result = await request(`/dashboard/personal/transactions/${row.id}/private`, {
         method: "PUT",
         body: { note, tags: selectedTags },
+        signal: controller.signal,
       })
+      if (controller.signal.aborted) return
       setMetadata(result.private)
       setNote(result.private.note)
       setTags(result.private.tags.join(", "))
       setStatus("개인 메모와 태그를 저장했어요.")
       onSaved?.()
     } catch (issue) {
-      setError(issue.message)
+      if (!controller.signal.aborted) setError(issue.message)
     } finally {
-      setBusy(false)
+      if (!controller.signal.aborted) setBusy(false)
     }
   }
 
@@ -231,6 +245,8 @@ export function TransactionInspector({
   onSkip,
   onPrivateSaved,
   onRefresh,
+  refreshError = "",
+  impactTtlMs = IMPACT_TOKEN_TTL_MS,
 }) {
   const formId = useId()
   const majorId = useId()
@@ -244,6 +260,8 @@ export function TransactionInspector({
       "|",
     )
   const latestSource = useRef(sourceKey)
+  const requestTokenRef = useRef(0)
+  const requestControllerRef = useRef(null)
   const [baseline, setBaseline] = useState(sourceKey)
   const [major, setMajor] = useState(currentMajor)
   const [minor, setMinor] = useState(currentMinor)
@@ -261,11 +279,24 @@ export function TransactionInspector({
   const updatedDuringEdit = dirty && sourceKey !== baseline
   const reviewable = row.category?.state === "classified" && row.category.needs_review && !changed && !applyToMerchant && onReviewed
   const ownerName = row.owner_display_name || row.owner_name
+  const draftRef = useRef({ major, minor, sourceKey, busy, updatedDuringEdit, base })
+
+  useEffect(() => {
+    draftRef.current = { major, minor, sourceKey, busy, updatedDuringEdit, base }
+  })
+
+  useEffect(() => {
+    return () => {
+      requestTokenRef.current += 1
+      requestControllerRef.current?.abort()
+    }
+  }, [row.id])
 
   useEffect(() => {
     latestSource.current = sourceKey
     if (sourceKey === baseline) return
     setImpact(null)
+    setPendingDisposition(null)
     if (!dirty) {
       setBaseline(sourceKey)
       setMajor(currentMajor)
@@ -273,9 +304,56 @@ export function TransactionInspector({
     }
   }, [sourceKey, baseline, dirty, currentMajor, currentMinor])
 
+  useEffect(() => {
+    if (!impact?.confirmation_token || !editable) return undefined
+    const timer = setTimeout(async () => {
+      const snapshot = draftRef.current
+      if (snapshot.busy || snapshot.updatedDuringEdit) return
+      requestControllerRef.current?.abort()
+      const controller = new AbortController()
+      requestControllerRef.current = controller
+      const requestId = (requestTokenRef.current += 1)
+      setBusy("impact")
+      setError("")
+      const choice = { major_id: snapshot.major || null, minor_id: snapshot.minor || null }
+      try {
+        const preview = await request(`${snapshot.base}/impact`, {
+          method: "POST",
+          body: choice,
+          signal: controller.signal,
+        })
+        if (
+          controller.signal.aborted ||
+          requestTokenRef.current !== requestId ||
+          latestSource.current !== snapshot.sourceKey
+        ) {
+          return
+        }
+        if (preview.confirmation_token) {
+          setImpact(preview)
+        } else {
+          setImpact(null)
+          setPendingDisposition(null)
+        }
+      } catch (issue) {
+        if (controller.signal.aborted || requestTokenRef.current !== requestId) return
+        setImpact(null)
+        setPendingDisposition(null)
+        if (issue.status === 409) onRefresh?.()
+        setError(issue.message)
+      } finally {
+        if (!controller.signal.aborted && requestTokenRef.current === requestId) {
+          setBusy("")
+        }
+      }
+    }, impactTtlMs)
+    return () => clearTimeout(timer)
+  }, [impact, impactTtlMs, editable, onRefresh])
+
   function edit() {
     setDirty(true)
     setImpact(null)
+    setPendingDisposition(null)
     setError("")
   }
 
@@ -291,6 +369,10 @@ export function TransactionInspector({
   async function save(event, disposition = pendingDisposition) {
     event.preventDefault()
     if (busy || updatedDuringEdit || (!major && !disposition) || (!changed && !applyToMerchant && !disposition)) return
+    requestControllerRef.current?.abort()
+    const controller = new AbortController()
+    requestControllerRef.current = controller
+    const requestId = (requestTokenRef.current += 1)
     setBusy("save")
     setError("")
     const choice = { major_id: major || null, minor_id: minor || null }
@@ -302,8 +384,18 @@ export function TransactionInspector({
     }
     try {
       if (!impact) {
-        const preview = await request(`${base}/impact`, { method: "POST", body: choice })
-        if (latestSource.current !== sourceKey) return
+        const preview = await request(`${base}/impact`, {
+          method: "POST",
+          body: choice,
+          signal: controller.signal,
+        })
+        if (
+          controller.signal.aborted ||
+          requestTokenRef.current !== requestId ||
+          latestSource.current !== sourceKey
+        ) {
+          return
+        }
         if (preview.confirmation_token) {
           setPendingDisposition(disposition)
           setImpact(preview)
@@ -311,48 +403,71 @@ export function TransactionInspector({
         }
       }
       if (impact?.confirmation_token) body.confirmation_token = impact.confirmation_token
-      const result = await request(base, { method: "PUT", body })
+      const result = await request(base, { method: "PUT", body, signal: controller.signal })
+      if (controller.signal.aborted || requestTokenRef.current !== requestId) return
       await onSaved(result.category)
     } catch (issue) {
+      if (controller.signal.aborted || requestTokenRef.current !== requestId) return
       if (issue.status === 409) {
         setImpact(null)
+        setPendingDisposition(null)
         onRefresh?.()
       }
       setError(issue.message)
     } finally {
-      setBusy("")
+      if (!controller.signal.aborted && requestTokenRef.current === requestId) {
+        setBusy("")
+      }
     }
   }
 
   async function review() {
     if (busy || !reviewable || updatedDuringEdit) return
+    requestControllerRef.current?.abort()
+    const controller = new AbortController()
+    requestControllerRef.current = controller
+    const requestId = (requestTokenRef.current += 1)
     setBusy("review")
     setError("")
     try {
       const result = await request(`${base}/review`, {
         method: "POST",
         body: { major_id: currentMajor, minor_id: currentMinor || null },
+        signal: controller.signal,
       })
+      if (controller.signal.aborted || requestTokenRef.current !== requestId) return
       await onReviewed(result.category)
     } catch (issue) {
+      if (controller.signal.aborted || requestTokenRef.current !== requestId) return
       if (issue.status === 409) onRefresh?.()
       setError(issue.message)
     } finally {
-      setBusy("")
+      if (!controller.signal.aborted && requestTokenRef.current === requestId) {
+        setBusy("")
+      }
     }
   }
 
   async function removeRule() {
+    requestControllerRef.current?.abort()
+    const controller = new AbortController()
+    requestControllerRef.current = controller
+    const requestId = (requestTokenRef.current += 1)
     setBusy("rule")
     setError("")
     try {
-      await request(`${base}/merchant-rule`, { method: "DELETE" })
+      await request(`${base}/merchant-rule`, { method: "DELETE", signal: controller.signal })
+      if (controller.signal.aborted || requestTokenRef.current !== requestId) return
       setRule(null)
       onPrivateSaved?.()
     } catch (issue) {
-      setError(issue.message)
+      if (!controller.signal.aborted && requestTokenRef.current === requestId) {
+        setError(issue.message)
+      }
     } finally {
-      setBusy("")
+      if (!controller.signal.aborted && requestTokenRef.current === requestId) {
+        setBusy("")
+      }
     }
   }
 
@@ -378,17 +493,39 @@ export function TransactionInspector({
       {reviewPosition && (
         <div
           aria-label="분류 검토 진행"
-          className="flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-border bg-surface-footer px-3 py-2"
+          className="grid gap-2 rounded-[var(--radius-control)] border border-border bg-surface-footer px-3 py-2.5"
         >
-          <strong aria-live="polite" className="mr-auto tabular-nums text-[13px] font-semibold text-ink">
-            {reviewPosition.current}/{reviewPosition.total}건
-          </strong>
-          <Button type="button" variant="secondary" size="sm" disabled={!onPrevious || Boolean(busy)} onClick={onPrevious}>
-            이전
-          </Button>
-          <Button type="button" variant="secondary" size="sm" disabled={!onSkip || Boolean(busy)} onClick={onSkip}>
-            잠시 보류
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <strong aria-live="polite" className="mr-auto tabular-nums text-[13px] font-semibold text-ink">
+              {reviewPosition.current}/{reviewPosition.total}건
+            </strong>
+            <Button type="button" variant="secondary" size="sm" disabled={!onPrevious || Boolean(busy)} onClick={onPrevious}>
+              이전
+            </Button>
+            <Button type="button" variant="secondary" size="sm" disabled={!onSkip || Boolean(busy)} onClick={onSkip}>
+              잠시 보류
+            </Button>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="분류 검토 진행률"
+            aria-valuemin={reviewPosition.total > 0 ? 1 : 0}
+            aria-valuemax={Math.max(1, reviewPosition.total)}
+            aria-valuenow={reviewPosition.current}
+            aria-valuetext={`${reviewPosition.current}/${reviewPosition.total}건`}
+            className="h-1.5 w-full overflow-hidden rounded-full bg-subtle"
+          >
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{
+                width: `${
+                  reviewPosition.total > 0
+                    ? Math.min(100, Math.max(0, (reviewPosition.current / reviewPosition.total) * 100))
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
         </div>
       )}
     </div>
@@ -399,7 +536,7 @@ export function TransactionInspector({
       {impact ? (
         <>
           <Button type="submit" form={formId} variant="primary" disabled={Boolean(busy) || updatedDuringEdit}>
-            {saveLabel}
+            {busy === "impact" ? "공유 영향 다시 확인 중…" : saveLabel}
           </Button>
           <Button
             type="button"
@@ -450,7 +587,7 @@ export function TransactionInspector({
           variant="primary"
           disabled={Boolean(busy) || updatedDuringEdit || (!changed && !applyToMerchant)}
         >
-          {busy === "save" ? "공유 영향 확인 중…" : saveLabel}
+          {busy === "save" || busy === "impact" ? "공유 영향 확인 중…" : saveLabel}
         </Button>
       )}
     </div>
@@ -649,9 +786,9 @@ export function TransactionInspector({
 
             {impact && <SharingImpact impact={impact} />}
 
-            {error && (
+            {(error || refreshError) && (
               <p className="text-[13px] font-medium text-negative" role="alert">
-                {error}
+                {error || refreshError}
               </p>
             )}
           </form>

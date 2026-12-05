@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ArrowRight, ChevronRight, CreditCard, List, RefreshCw, Search, SlidersHorizontal, Tags, X } from "lucide-react"
 import { currentMonth, dateLabel, formatNumber, request } from "../../core/client.js"
 import { ledgerFilters, ledgerQuery } from "../../core/ledger-filters.js"
@@ -20,6 +20,7 @@ import { MemberTotals, memberName } from "./MemberTotals.jsx"
 import { RecentTransactions } from "./RecentTransactions.jsx"
 import { TransactionInspector } from "./TransactionInspector.jsx"
 import { TransactionsTable } from "./TransactionsTable.jsx"
+import { buildLedgerRequestParams, shouldKeepDetailData } from "./ledger-utils.js"
 
 const VIEWS = [
   { id: "stats", label: "통계" },
@@ -27,7 +28,22 @@ const VIEWS = [
   { id: "transactions", label: "거래 내역" },
 ]
 
+const INITIAL_FALLBACK_MONTH = typeof window === "undefined" ? "2026-01" : currentMonth()
 const withoutDates = ({ day: _day, from: _from, to: _to, ...scope }) => scope
+
+function subscribeVisibility(callback) {
+  if (typeof document === "undefined") return () => {}
+  document.addEventListener("visibilitychange", callback)
+  return () => document.removeEventListener("visibilitychange", callback)
+}
+
+function getVisibilitySnapshot() {
+  return typeof document === "undefined" ? true : !document.hidden
+}
+
+function getVisibilityServerSnapshot() {
+  return true
+}
 
 function buildQueryPath(endpoint, params) {
   const query = new URLSearchParams(params).toString()
@@ -65,7 +81,9 @@ export default function Dashboard({
   const group = Boolean(groupId)
   const endpoint = group ? `/dashboard/groups/${groupId}` : "/dashboard/personal"
   const ledgerPath = group ? `/groups/${groupId}` : "/ledger"
-  const [fallbackMonth] = useState(currentMonth)
+  const visible = useSyncExternalStore(subscribeVisibility, getVisibilitySnapshot, getVisibilityServerSnapshot)
+  const isLive = Boolean(active && visible)
+  const [fallbackMonth, setFallbackMonth] = useState(INITIAL_FALLBACK_MONTH)
   const filters = ledgerFilters(routeSearch, group, fallbackMonth)
   const {
     view,
@@ -108,7 +126,13 @@ export default function Dashboard({
   const searchInputRef = useRef(null)
   const filtersButtonRef = useRef(null)
   const openingRowRef = useRef(null)
+  const prevTransactionIdRef = useRef(null)
   const ledgerRevision = `${revision}.${epoch}`
+
+  useEffect(() => {
+    const actual = currentMonth()
+    setFallbackMonth((prev) => (prev === actual ? prev : actual))
+  }, [])
 
   useEffect(() => {
     setSearchDraft(query)
@@ -153,58 +177,68 @@ export default function Dashboard({
     navigate(routeTarget(`${ledgerPath}/transactions/${row.id}`, routeSearch), { scroll: false })
   }
 
-  const common = {
+  const {
+    calendarDay,
+    transactionPeriod,
+    pageFiltered,
+    expandedSearch,
+    monthOptions,
+    periodOptions,
+    transactionOptions,
+  } = buildLedgerRequestParams({
+    view,
     month,
-    limit: 75,
-    ...(personOrCard ? { [group ? "member_id" : "card_id"]: personOrCard } : {}),
-    ...(cardIds ? { card_ids: cardIds } : {}),
-    ...(query ? { q: query } : {}),
-    ...(type ? { type } : {}),
-    ...(amountMin ? { amount_min: amountMin } : {}),
-    ...(amountMax ? { amount_max: amountMax } : {}),
-    ...(view === "transactions" && sort ? { sort } : {}),
-  }
-  const categoryFilter = Object.fromEntries(Object.entries(category).filter(([, value]) => value))
-  const periodFilter = day ? { day } : from ? { from, to } : {}
-  const expandedSearch = Boolean(view === "transactions" && query && searchMonths === 3 && !day && !from)
-  const monthOptions = { ...common, ...categoryFilter }
-  const transactionPeriod = view === "transactions" && Boolean(day || from || expandedSearch)
-  const calendarDay = view === "calendar" && Boolean(day)
-  const pageFiltered = (transactionPeriod || calendarDay) && Boolean(selectedCurrency || offset)
-  const periodOptions = { ...monthOptions, ...periodFilter, ...(expandedSearch ? { search_months: 3 } : {}) }
-  const transactionOptions = { ...periodOptions, offset, ...(selectedCurrency ? { currency: selectedCurrency } : {}) }
+    group,
+    personOrCard,
+    cardIds,
+    query,
+    searchMonths,
+    type,
+    amountMin,
+    amountMax,
+    sort,
+    category,
+    day,
+    from,
+    to,
+    offset,
+    selectedCurrency,
+  })
 
   const base = useApiQuery(buildQueryPath(endpoint, monthOptions), ledgerRevision, {
-    enabled: active,
+    enabled: isLive,
     keepData: false,
   })
   const period = useApiQuery(buildQueryPath(endpoint, periodOptions), ledgerRevision, {
-    enabled: active && (transactionPeriod || (calendarDay && !pageFiltered)),
+    enabled: isLive && (transactionPeriod || (calendarDay && !pageFiltered)),
     keepData: false,
   })
   const page = useApiQuery(buildQueryPath(endpoint, transactionOptions), ledgerRevision, {
-    enabled: active && (pageFiltered || (view === "transactions" && Boolean(offset))),
+    enabled: isLive && (pageFiltered || (view === "transactions" && Boolean(offset))),
     keepData: false,
   })
   const narrowerMonth = useApiQuery(
     buildQueryPath(endpoint, { ...monthOptions, currency: selectedCurrency }),
     ledgerRevision,
     {
-      enabled: active && Boolean(selectedCurrency && (view !== "transactions" || (!transactionPeriod && !offset))),
+      enabled: isLive && Boolean(selectedCurrency && (view !== "transactions" || (!transactionPeriod && !offset))),
       keepData: false,
     },
   )
   const detail = useApiQuery(
     transactionId ? `${endpoint}/transactions/${transactionId}` : "",
     `${ledgerRevision}.${detailEpoch}`,
-    { enabled: active && Boolean(transactionId), keepData: false },
+    {
+      enabled: isLive && Boolean(transactionId),
+      keepData: shouldKeepDetailData({ active, transactionId }),
+    },
   )
   const cardsQuery = useApiQuery(!group ? "/cards" : "", `${revision}.${cardRequest}`, {
-    enabled: active && !group,
+    enabled: isLive && !group,
     keepData: false,
   })
   const categoriesQuery = useApiQuery("/categories", revision, {
-    enabled: active,
+    enabled: isLive,
     keepData: false,
   })
 
@@ -224,7 +258,7 @@ export default function Dashboard({
   const modelAvailable = Boolean(categoriesQuery.data?.model_available)
 
   useEffect(() => {
-    if (!active || !focusResult || !currentData || transactionId || !workspaceRef.current) return
+    if (!isLive || !focusResult || !currentData || transactionId || !workspaceRef.current) return
     if (focusResult === "transactions" && view !== "transactions") return
     const target =
       focusResult === "transactions"
@@ -232,10 +266,10 @@ export default function Dashboard({
         : workspaceRef.current.querySelector("#balance-heading") ?? filtersButtonRef.current
     target?.focus({ preventScroll: true })
     setFocusResult("")
-  }, [active, focusResult, view, currentData, transactionId])
+  }, [isLive, focusResult, view, currentData, transactionId])
 
   useEffect(() => {
-    if (!active || !reviewing || !transactionId) {
+    if (!isLive || !reviewing || !transactionId) {
       if (!transactionId || !active) setReviewSession(null)
       return undefined
     }
@@ -249,62 +283,73 @@ export default function Dashboard({
         if (!controller.signal.aborted) notify(error.message)
       })
     return () => controller.abort()
-  }, [active, reviewing, Boolean(transactionId), queueQuery, endpoint])
+  }, [isLive, active, reviewing, Boolean(transactionId), queueQuery, endpoint])
 
   useEffect(() => {
-    if (!active || transactionId || !openingRowRef.current || !currentData) return undefined
+    const prevTx = prevTransactionIdRef.current
+    if (transactionId) {
+      prevTransactionIdRef.current = transactionId
+      return undefined
+    }
+    if (!isLive || (!prevTx && !openingRowRef.current)) return undefined
     const opening = openingRowRef.current
-    const activeResponse = calendarDay ? periodState : currentState
-    if (opening.afterRevision && activeResponse.revision !== ledgerRevision) return undefined
+    if (opening) {
+      if (!currentData) return undefined
+      const activeResponse = calendarDay ? periodState : currentState
+      if (opening.afterRevision && activeResponse.revision !== ledgerRevision) return undefined
+    }
     const frame = requestAnimationFrame(() => {
       if (!workspaceRef.current) return
       const rows = [...workspaceRef.current.querySelectorAll("[data-ledger-row]")].filter(
         (item) => item.getClientRects().length > 0,
       )
-      const target =
-        rows.find((row) => row.dataset.ledgerRow === String(opening.id)) ??
-        rows[Math.max(0, Math.min(opening.index, rows.length - 1))] ??
-        workspaceRef.current.querySelector("[data-result-heading]") ??
-        workspaceRef.current
+      const target = opening
+        ? rows.find((row) => row.dataset.ledgerRow === String(opening.id)) ??
+          rows[Math.max(0, Math.min(opening.index, rows.length - 1))] ??
+          workspaceRef.current.querySelector("[data-result-heading]") ??
+          workspaceRef.current
+        : workspaceRef.current.querySelector("[data-result-heading]") ?? workspaceRef.current
       target.focus()
       openingRowRef.current = null
+      prevTransactionIdRef.current = null
     })
     return () => cancelAnimationFrame(frame)
-  }, [active, transactionId, currentData, periodState.revision, currentState.revision, ledgerRevision, calendarDay])
+  }, [isLive, transactionId, currentData, periodState.revision, currentState.revision, ledgerRevision, calendarDay])
 
   useEffect(() => {
-    if (!active || !focusDay || focusDay !== day || !calendarDetail) return
+    if (!isLive || !focusDay || focusDay !== day || view !== "calendar" || !currentData) return
     const heading = workspaceRef.current?.querySelector("[data-day-result]")
-    heading?.focus()
+    if (!heading) return
+    heading.focus()
     setFocusDay("")
-  }, [active, focusDay, day, calendarDetail])
+  }, [isLive, focusDay, day, view, currentData])
 
   useEffect(() => {
-    if (!active || !restoreCalendarFocus || view !== "calendar" || day) return
+    if (!isLive || !restoreCalendarFocus || view !== "calendar" || day) return
     workspaceRef.current?.querySelector(`[data-calendar-date="${restoreCalendarFocus}"]`)?.focus()
     setRestoreCalendarFocus("")
-  }, [active, restoreCalendarFocus, view, day])
+  }, [isLive, restoreCalendarFocus, view, day])
 
   useEffect(() => {
-    if (!active || !focusToday || view !== "calendar" || currentData?.month !== focusToday.slice(0, 7)) return
+    if (!isLive || !focusToday || view !== "calendar" || currentData?.month !== focusToday.slice(0, 7)) return
     workspaceRef.current?.querySelector("[data-calendar-date][aria-current=date]")?.focus()
     setFocusToday("")
-  }, [active, focusToday, view, currentData])
+  }, [isLive, focusToday, view, currentData])
 
   useEffect(() => {
-    if (!active || view !== "transactions" || !query) {
+    if (!isLive || view !== "transactions" || !query) {
       setAnnouncement("")
     } else if (currentData) {
       setAnnouncement(`검색 결과 ${formatNumber(currentData.total)}건 · ${periodLabel(currentData.period)} · ${query}`)
     }
-  }, [active, view, query, currentData])
+  }, [isLive, view, query, currentData])
 
   useEffect(() => {
-    if (active && group && currentData?.invalid_member && personOrCard) {
+    if (isLive && group && currentData?.invalid_member && personOrCard) {
       notify("그룹에 없는 멤버의 필터를 해제했어요.")
       change({ personOrCard: "", offset: 0 }, { replace: true })
     }
-  }, [active, group, currentData?.invalid_member, personOrCard])
+  }, [isLive, group, currentData?.invalid_member, personOrCard])
 
   const currencyScope = transactionPeriod ? period.data : base.data
   const currentCurrencies = (currencyScope?.totals ?? []).map((row) => row.currency)
@@ -335,12 +380,12 @@ export default function Dashboard({
   const queued = currentData?.classification
   const hasPending = Boolean(queued?.processing || (queued?.pending && modelAvailable))
   useEffect(() => {
-    if (!active || (!hasPending && !group && !transactionId)) return undefined
+    if (!isLive || (!hasPending && !group && !transactionId)) return undefined
     const timer = setInterval(() => {
-      if (active && !document.hidden) setEpoch((value) => value + 1)
+      setEpoch((value) => value + 1)
     }, 15_000)
     return () => clearInterval(timer)
-  }, [active, hasPending, group, Boolean(transactionId)])
+  }, [isLive, hasPending, group, Boolean(transactionId)])
 
   async function refresh() {
     setSyncing(true)
@@ -537,7 +582,7 @@ export default function Dashboard({
   const showInsights = Boolean(currentData && (currentData.total > 0 || allCategoryChanges.length > 0))
 
   const handleInspectorCloseAutoFocus = (event) => {
-    if (openingRowRef.current) event.preventDefault()
+    event.preventDefault()
   }
 
   return (
@@ -999,6 +1044,7 @@ export default function Dashboard({
             onReviewed={() => finishCategory("거래 분류를 확인했어요.")}
             onPrivateSaved={() => setEpoch((value) => value + 1)}
             onRefresh={retryDetail}
+            refreshError={detail.error}
           />
         ) : (
           <Drawer

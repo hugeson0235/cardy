@@ -99,6 +99,7 @@ export function SpendingTrendSvg({ data, currency, onDrill }) {
   const headingId = useId()
   const detailsId = useId()
   const containerRef = useRef(null)
+  const activePointerRef = useRef(null)
   const [containerWidth, setContainerWidth] = useState(520)
   const [cursor, setCursor] = useState(null)
   const [expandedScope, setExpandedScope] = useState(null)
@@ -209,10 +210,10 @@ export function SpendingTrendSvg({ data, currency, onDrill }) {
     if (day !== active) setCursor({ scope, day })
   }
 
-  function selectOnChart(event) {
+  function selectFromClientX(element, clientX) {
     if (!chart) return
-    const bounds = event.currentTarget.getBoundingClientRect()
-    const scaledX = ((event.clientX - bounds.left) / Math.max(1, bounds.width)) * width
+    const bounds = element.getBoundingClientRect()
+    const scaledX = ((clientX - bounds.left) / Math.max(1, bounds.width)) * width
     const position = (scaledX - chart.left) / chart.plotWidth
     select(Math.max(0, Math.min(points.length - 1, Math.round(position * (points.length - 1)))))
     setExpandedScope(scope)
@@ -261,10 +262,27 @@ export function SpendingTrendSvg({ data, currency, onDrill }) {
               height={height}
               aria-hidden="true"
               className="block w-full cursor-crosshair select-none touch-pan-y overflow-visible"
-              onClick={selectOnChart}
+              onClick={(event) => selectFromClientX(event.currentTarget, event.clientX)}
+              onPointerDown={(event) => {
+                if (event.pointerType === "mouse" && event.button !== 0) return
+                activePointerRef.current = event.pointerId
+                event.currentTarget.setPointerCapture?.(event.pointerId)
+                selectFromClientX(event.currentTarget, event.clientX)
+              }}
               onPointerMove={(event) => {
-                if (expanded && event.pointerType === "mouse" && event.buttons === 1) {
-                  selectOnChart(event)
+                if (activePointerRef.current !== event.pointerId) return
+                selectFromClientX(event.currentTarget, event.clientX)
+              }}
+              onPointerUp={(event) => {
+                if (activePointerRef.current !== event.pointerId) return
+                activePointerRef.current = null
+                if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                  event.currentTarget.releasePointerCapture(event.pointerId)
+                }
+              }}
+              onPointerCancel={(event) => {
+                if (activePointerRef.current === event.pointerId) {
+                  activePointerRef.current = null
                 }
               }}
             >

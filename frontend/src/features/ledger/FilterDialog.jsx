@@ -4,6 +4,7 @@ import { categoryStatus, shortCardLabel, typeLabels } from "../../core/transacti
 import { Button } from "../../ui/Button.jsx"
 import { Modal } from "../../ui/Dialogs.jsx"
 import { memberName } from "./MemberTotals.jsx"
+import { validateFilterAmounts } from "./ledger-utils.js"
 
 const CONTROL_FIELD_CLASS =
   "h-10 w-full rounded-[var(--radius-control)] border border-border-strong bg-surface px-3 text-sm text-ink transition-[border-color] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus:border-accent focus:outline-none"
@@ -60,13 +61,9 @@ function FilterForm({ data, filters, group, options, currencies, viewerId, taxon
       setIssue("조회 시작일과 종료일을 올바른 순서로 선택해 주세요.")
       return
     }
-    const validAmount = (value) => !value || /^-?[0-9]{1,14}(?:\.[0-9]{1,4})?$/.test(value)
-    if (!validAmount(minimum) || !validAmount(maximum)) {
-      setIssue("금액은 소수점 아래 네 자리까지 입력할 수 있어요.")
-      return
-    }
-    if (minimum && maximum && Number(minimum) > Number(maximum)) {
-      setIssue("최소 금액은 최대 금액 이하여야 해요.")
+    const amountError = validateFilterAmounts(minimum, maximum)
+    if (amountError) {
+      setIssue(amountError)
       return
     }
     const [major_id, minor_id = ""] = values.get("category").split(":")

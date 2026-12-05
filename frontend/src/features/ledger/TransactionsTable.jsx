@@ -12,6 +12,7 @@ import { EmptyState, ProfileAvatar } from "../../ui/Feedback.jsx"
 import { cn } from "../../ui/cn.js"
 import { MoneyLine } from "./BalanceSheet.jsx"
 import { ReviewStatusBadge } from "./RecentTransactions.jsx"
+import { resolveOutOfRangeOffset } from "./ledger-utils.js"
 
 function SortIcon({ direction }) {
   if (direction === "descending") return <ArrowDown size={14} strokeWidth={1.9} aria-hidden="true" />
@@ -74,8 +75,21 @@ export function TransactionsTable({
   emptyState,
   exportHref,
   selectedTransactionId,
-  compact = false,
+  dense = false,
 }) {
+  const recoveryOffset = data ? resolveOutOfRangeOffset(data.total, data.limit, offset) : null
+  if (recoveryOffset !== null) {
+    return (
+      <EmptyState
+        icon={List}
+        title="이 페이지의 거래가 바뀌었어요"
+        description="현재 조건에 맞는 거래가 있는 페이지로 돌아갈 수 있어요."
+        action={recoveryOffset === 0 ? "첫 페이지로 돌아가기" : "이전 거래 보기"}
+        onAction={() => onOffset?.(recoveryOffset)}
+      />
+    )
+  }
+
   if (!data?.total) {
     return (
       <EmptyState
@@ -88,18 +102,8 @@ export function TransactionsTable({
     )
   }
 
-  if (offset >= data.total) {
-    return (
-      <EmptyState
-        icon={List}
-        title="이 페이지의 거래가 바뀌었어요"
-        description="현재 조건에 맞는 거래가 있는 페이지로 돌아갈 수 있어요."
-        action="이전 거래 보기"
-        onAction={() => onOffset(Math.floor((data.total - 1) / data.limit) * data.limit)}
-      />
-    )
-  }
-
+  const cellPadding = dense ? "px-2.5 py-2.5" : "px-4 py-3"
+  const headPadding = dense ? "px-2.5 py-2" : "px-4 py-2.5"
   const groupedByDate = shouldGroupTransactionsByDate(sort)
   const dateGroups = groupedByDate ? groupTransactionsByDate(data.transactions) : null
   const dateAriaSort = sort === "" ? "descending" : sort === "oldest" ? "ascending" : "none"
@@ -128,18 +132,18 @@ export function TransactionsTable({
           selected ? "bg-accent-soft" : "bg-surface hover:bg-hover",
         )}
       >
-        <td className="px-4 py-3 align-middle tabular-nums text-[13px] text-ink-secondary whitespace-nowrap">
+        <td className={cn(cellPadding, "align-middle tabular-nums text-[13px] text-ink-secondary whitespace-nowrap")}>
           {dateCell}
         </td>
-        <td className="px-4 py-3 align-middle">
+        <td className={cn(cellPadding, "align-middle")}>
           <button
             type="button"
             data-ledger-row={row.id}
             aria-current={selected ? "true" : undefined}
             onClick={() => onOpen(row)}
-            className="flex w-full min-w-0 items-center gap-2.5 rounded-[var(--radius-pill)] text-left focus-visible:outline-2 focus-visible:outline-accent"
+            className="flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-pill)] text-left focus-visible:outline-2 focus-visible:outline-accent"
           >
-            {!group && (
+            {!group && !dense && (
               <span
                 aria-hidden="true"
                 className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius-control)] border border-border bg-subtle text-accent"
@@ -148,27 +152,35 @@ export function TransactionsTable({
               </span>
             )}
             <span className="min-w-0">
-              <strong className="block truncate text-sm font-semibold text-ink">{row.merchant}</strong>
+              <strong className={cn("block truncate text-sm font-semibold text-ink", dense && "max-w-[140px]")}>
+                {row.merchant}
+              </strong>
               <span className="block truncate text-[13px] text-ink-tertiary">{kindLine}</span>
             </span>
           </button>
         </td>
-        <td className="px-4 py-3 align-middle">
+        <td className={cn(cellPadding, "align-middle")}>
           <div className="flex min-w-0 items-center gap-2">
             {group && <ProfileAvatar name={ownerName} src={row.avatar_url} size="sm" />}
             <div className="min-w-0">
-              {group && <strong className="block truncate text-sm font-medium text-ink">{ownerName}</strong>}
-              <span className="block truncate text-[13px] text-ink-secondary">{shortCardLabel(row)}</span>
+              {group && (
+                <strong className={cn("block truncate text-sm font-medium text-ink", dense && "max-w-[96px]")}>
+                  {ownerName}
+                </strong>
+              )}
+              <span className={cn("block truncate text-[13px] text-ink-secondary", dense && "max-w-[110px]")}>
+                {shortCardLabel(row)}
+              </span>
             </div>
           </div>
         </td>
-        <td className="px-4 py-3 align-middle">
+        <td className={cn(cellPadding, "align-middle")}>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[13px] font-medium text-ink">{categoryDisplay(row, taxonomy)}</span>
             <ReviewStatusBadge category={row.category} />
           </div>
         </td>
-        <td className="px-4 py-3 text-right align-middle tabular-nums whitespace-nowrap">
+        <td className={cn(cellPadding, "text-right align-middle tabular-nums whitespace-nowrap")}>
           <strong className="block text-sm font-semibold text-ink">{money(row.net_minor, row.currency)}</strong>
           {row.net_estimated && <span className="block text-[13px] text-ink-tertiary">잠정</span>}
         </td>
@@ -233,73 +245,74 @@ export function TransactionsTable({
         </div>
       </div>
 
-      {!compact && (
-        <div className="hidden min-[761px]:block overflow-x-auto">
-          <table className="w-full border-collapse text-left">
-            <thead className="border-b border-border bg-subtle text-[13px] font-semibold text-ink-secondary">
-              <tr>
-                <th scope="col" aria-sort={dateAriaSort} className="px-4 py-2.5 whitespace-nowrap">
-                  {onSort ? (
-                    <button
-                      type="button"
-                      onClick={() => onSort(sort === "" ? "oldest" : "")}
-                      className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] py-0.5 text-[13px] font-semibold text-ink-secondary hover:text-ink"
-                    >
-                      <span>날짜</span>
-                      <SortIcon direction={dateAriaSort} />
-                    </button>
-                  ) : (
-                    "날짜"
-                  )}
-                </th>
-                <th scope="col" className="px-4 py-2.5">
-                  가맹점
-                </th>
-                <th scope="col" className="px-4 py-2.5">
-                  {group ? "결제한 사람 · 카드" : "카드"}
-                </th>
-                <th scope="col" className="px-4 py-2.5">
-                  카테고리
-                </th>
-                <th scope="col" aria-sort={amountAriaSort} className="px-4 py-2.5 text-right whitespace-nowrap">
-                  {onSort ? (
-                    <button
-                      type="button"
-                      onClick={() => onSort(sort === "amount_high" ? "amount_low" : "amount_high")}
-                      className="ml-auto inline-flex items-center gap-1 rounded-[var(--radius-pill)] py-0.5 text-[13px] font-semibold text-ink-secondary hover:text-ink"
-                    >
-                      <span>순결제액</span>
-                      <SortIcon direction={amountAriaSort} />
-                    </button>
-                  ) : (
-                    "순결제액"
-                  )}
-                </th>
-              </tr>
-            </thead>
-            {groupedByDate ? (
-              dateGroups.map(({ date, rows }) => (
-                <tbody key={`${date}-${rows[0].id}`} className="divide-y divide-border">
-                  <tr className="bg-surface-footer">
-                    <th
-                      colSpan={5}
-                      scope="colgroup"
-                      className="px-4 py-2 text-left text-[13px] font-semibold text-ink-secondary"
-                    >
-                      {dateLabel(date, { weekday: "short" })}
-                    </th>
-                  </tr>
-                  {rows.map(renderDesktopRow)}
-                </tbody>
-              ))
-            ) : (
-              <tbody className="divide-y divide-border">{data.transactions.map(renderDesktopRow)}</tbody>
-            )}
-          </table>
-        </div>
-      )}
+      <div className="hidden min-[761px]:block overflow-x-auto">
+        <table className="w-full border-collapse text-left">
+          <thead className="border-b border-border bg-subtle text-[13px] font-semibold text-ink-secondary">
+            <tr>
+              <th scope="col" aria-sort={dateAriaSort} className={cn(headPadding, "whitespace-nowrap")}>
+                {onSort ? (
+                  <button
+                    type="button"
+                    onClick={() => onSort(sort === "" ? "oldest" : "")}
+                    className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] py-0.5 text-[13px] font-semibold text-ink-secondary hover:text-ink"
+                  >
+                    <span>날짜</span>
+                    <SortIcon direction={dateAriaSort} />
+                  </button>
+                ) : (
+                  "날짜"
+                )}
+              </th>
+              <th scope="col" className={headPadding}>
+                가맹점
+              </th>
+              <th scope="col" className={headPadding}>
+                {group ? "결제한 사람 · 카드" : "카드"}
+              </th>
+              <th scope="col" className={headPadding}>
+                카테고리
+              </th>
+              <th scope="col" aria-sort={amountAriaSort} className={cn(headPadding, "text-right whitespace-nowrap")}>
+                {onSort ? (
+                  <button
+                    type="button"
+                    onClick={() => onSort(sort === "amount_high" ? "amount_low" : "amount_high")}
+                    className="ml-auto inline-flex items-center gap-1 rounded-[var(--radius-pill)] py-0.5 text-[13px] font-semibold text-ink-secondary hover:text-ink"
+                  >
+                    <span>순결제액</span>
+                    <SortIcon direction={amountAriaSort} />
+                  </button>
+                ) : (
+                  "순결제액"
+                )}
+              </th>
+            </tr>
+          </thead>
+          {groupedByDate ? (
+            dateGroups.map(({ date, rows }) => (
+              <tbody key={`${date}-${rows[0].id}`} className="divide-y divide-border">
+                <tr className="bg-surface-footer">
+                  <th
+                    colSpan={5}
+                    scope="colgroup"
+                    className={cn(
+                      dense ? "px-2.5 py-2" : "px-4 py-2",
+                      "text-left text-[13px] font-semibold text-ink-secondary",
+                    )}
+                  >
+                    {dateLabel(date, { weekday: "short" })}
+                  </th>
+                </tr>
+                {rows.map(renderDesktopRow)}
+              </tbody>
+            ))
+          ) : (
+            <tbody className="divide-y divide-border">{data.transactions.map(renderDesktopRow)}</tbody>
+          )}
+        </table>
+      </div>
 
-      <div className={compact ? "block" : "min-[761px]:hidden"}>
+      <div className="min-[761px]:hidden">
         {groupedByDate
           ? dateGroups.map(({ date, rows }) => renderStackedGroup(rows, `${date}-${rows[0].id}`, date))
           : renderStackedGroup(data.transactions, "flat", null)}

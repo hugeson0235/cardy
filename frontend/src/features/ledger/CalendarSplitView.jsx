@@ -300,7 +300,7 @@ export function CalendarSplitView({
               onOffset={onOffset}
               sort={sort}
               onSort={onSort}
-              compact
+              dense
               selectedTransactionId={selectedTransactionId}
               emptyState={emptyState}
             />

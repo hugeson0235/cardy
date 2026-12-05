@@ -152,7 +152,7 @@ export function TransactionsTable({
               </span>
             )}
             <span className="min-w-0">
-              <strong className={cn("block truncate text-sm font-semibold text-ink", dense && "max-w-[140px]")}>
+              <strong className={cn("block truncate text-sm font-semibold text-ink", dense && "max-w-[132px]")}>
                 {row.merchant}
               </strong>
               <span className="block truncate text-[13px] text-ink-tertiary">{kindLine}</span>
@@ -176,7 +176,7 @@ export function TransactionsTable({
         </td>
         <td className={cn(cellPadding, "align-middle")}>
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[13px] font-medium text-ink">{categoryDisplay(row, taxonomy)}</span>
+            <span className="break-keep text-[13px] font-medium text-ink">{categoryDisplay(row, taxonomy)}</span>
             <ReviewStatusBadge category={row.category} />
           </div>
         </td>

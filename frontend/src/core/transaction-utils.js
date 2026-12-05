@@ -54,9 +54,11 @@ export function buildCategoryBreakdown(data, currency) {
       .map((entry) => [entry.major_id ?? "unclassified", entry.delta_minor]),
   )
   const groups = new Map()
+  let hasNegativeSubtotal = false
   for (const entry of data?.categories ?? []) {
     const subtotal = entry.totals.find((row) => row.currency === currency)
     if (!subtotal) continue
+    if (subtotal.net_minor < 0) hasNegativeSubtotal = true
     const key = entry.major_id ?? "unclassified"
     const current = groups.get(key) ?? {
       key,
@@ -69,7 +71,10 @@ export function buildCategoryBreakdown(data, currency) {
     current.amount += subtotal.net_minor
     for (const member of entry.members ?? []) {
       const match = member.totals.find((value) => value.currency === currency)
-      if (match) current.members.set(member.member_id, (current.members.get(member.member_id) ?? 0) + match.net_minor)
+      if (match) {
+        if (match.net_minor < 0) hasNegativeSubtotal = true
+        current.members.set(member.member_id, (current.members.get(member.member_id) ?? 0) + match.net_minor)
+      }
     }
     if (entry.major_id) {
       current.expenses.push({ id: entry.minor_id ?? "unspecified", amount: subtotal.net_minor })
@@ -88,7 +93,7 @@ export function buildCategoryBreakdown(data, currency) {
     .sort((a, b) => b.amount - a.amount)
 
   const total = (data?.totals ?? []).find((row) => row.currency === currency)?.net_minor ?? 0
-  const allPositive = total > 0 && items.every((item) => item.amount >= 0)
+  const allPositive = total > 0 && !hasNegativeSubtotal && items.every((item) => item.amount >= 0)
   return { items, total, allPositive }
 }
 

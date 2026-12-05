@@ -47,6 +47,17 @@ test("buildCategoryBreakdown attaches delta_minor and flags non-positive totals 
   }, "KRW")
   assert.equal(refunded.allPositive, false)
 
+  const sameMajorRefund = buildCategoryBreakdown({
+    totals: [{ currency: "KRW", net_minor: 10000 }],
+    categories: [
+      { major_id: "food", minor_id: "cafe", totals: [{ currency: "KRW", net_minor: 20000 }] },
+      { major_id: "food", minor_id: "dining", totals: [{ currency: "KRW", net_minor: -10000 }] },
+    ],
+    category_changes: [],
+  }, "KRW")
+  assert.equal(sameMajorRefund.items[0].amount, 10000)
+  assert.equal(sameMajorRefund.allPositive, false)
+
   const zeroTotal = buildCategoryBreakdown({
     totals: [],
     categories: [],

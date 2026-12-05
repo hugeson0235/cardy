@@ -91,10 +91,14 @@ test("shouldPollEmailStatus gates 2s polling strictly on status.sending, visible
   assert.equal(shouldPollEmailStatus(null, true), false)
 })
 
-test("isExactJsonContentType matches only exact application/json media type essence", () => {
+test("isExactJsonContentType matches only single exact application/json media type and rejects combined headers", () => {
   assert.equal(isExactJsonContentType("application/json"), true)
   assert.equal(isExactJsonContentType("application/json; charset=utf-8"), true)
-  assert.equal(isExactJsonContentType("APPLICATION/JSON ; charset=UTF-8"), true)
+  assert.equal(isExactJsonContentType('APPLICATION/JSON ; charset="UTF-8"'), true)
+  assert.equal(isExactJsonContentType("application/json; charset=utf-8, text/html"), false)
+  assert.equal(isExactJsonContentType("text/html, application/json"), false)
+  assert.equal(isExactJsonContentType("application/json, application/json"), false)
+  assert.equal(isExactJsonContentType("application/json;"), false)
   assert.equal(isExactJsonContentType("text/html; x=application/json"), false)
   assert.equal(isExactJsonContentType("application/json+ld"), false)
   assert.equal(isExactJsonContentType("application/ld+json"), false)

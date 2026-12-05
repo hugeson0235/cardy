@@ -81,12 +81,16 @@ export function shouldPollEmailStatus(status, docVisible, inFlight = false) {
   return Boolean(status?.sending) && Boolean(docVisible) && !inFlight
 }
 
+const EXACT_JSON_MEDIA_TYPE =
+  /^application\/json(?:\s*;\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+\s*=\s*(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"[^"\\]*(?:\\.[^"\\]*)*"))*\s*$/i
+
 /**
- * Return whether a Content-Type header's exact media type essence is `application/json`.
+ * Return whether a Content-Type header represents a single exact `application/json` media type.
  */
 export function isExactJsonContentType(contentType) {
-  const mediaType = String(contentType || "").split(";", 1)[0].trim().toLowerCase()
-  return mediaType === "application/json"
+  const raw = String(contentType || "").trim()
+  if (!raw || raw.includes(",")) return false
+  return EXACT_JSON_MEDIA_TYPE.test(raw)
 }
 
 /**

@@ -2,11 +2,15 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   PRIMARY_ISSUERS,
+  applyDisconnectFocusStep,
   buildOverviewDerivation,
+  cardsRouteKey,
   connectStageFor,
   connectionIssueInfo,
   issuerSelectionPath,
   reconcileSelectedCardIds,
+  resolveDisconnectFocusAction,
+  resolveMutationFollowUp,
   sortIssuersForConnect,
   transactionsPath,
 } from "./cards-utils.js"
@@ -138,4 +142,159 @@ test("buildOverviewDerivation computes registered, archived, resume, and reauth 
   assert.equal(derived.resume, true)
   assert.equal(derived.resumeConnection?.issuer, "0304")
   assert.equal(derived.reauthenticate, true)
+})
+
+test("disconnect focus handoff focuses destination heading on return to ConnectWizard or CardsOverview and clears once", () => {
+  assert.equal(cardsRouteKey("/cards", ""), "/cards")
+  assert.equal(cardsRouteKey("/cards/connect", "?issuer=0303"), "/cards/connect?issuer=0303")
+  assert.equal(cardsRouteKey("/cards/connect", "issuer=0303"), "/cards/connect?issuer=0303")
+
+  let pending = "/cards/issuer/0303"
+  const clearPending = () => {
+    pending = ""
+  }
+
+  // Still on issuer holdings before history.back() settles -> waits without clearing
+  assert.equal(
+    resolveDisconnectFocusAction({
+      pendingFromKey: pending,
+      currentRouteKey: "/cards/issuer/0303",
+    }),
+    "wait",
+  )
+
+  // Returned to ConnectWizard via recovery link history -> focuses ConnectWizard heading & clears immediately
+  let wizardFocused = 0
+  let overviewFocused = 0
+  const wizardHeading = {
+    focus() {
+      wizardFocused += 1
+    },
+  }
+  const overviewHeading = {
+    focus() {
+      overviewFocused += 1
+    },
+  }
+  const doc = {
+    body: { isConnected: true },
+    documentElement: {},
+    activeElement: null,
+  }
+  doc.activeElement = doc.body
+
+  const wizardContainer = {
+    contains: () => false,
+    querySelector: (selector) => (selector === "[data-cards-heading]" ? wizardHeading : null),
+  }
+  const overviewContainer = {
+    contains: () => false,
+    querySelector: (selector) => (selector === "[data-cards-heading]" ? overviewHeading : null),
+  }
+
+  assert.equal(
+    applyDisconnectFocusStep({
+      pendingFromKey: pending,
+      currentRouteKey: "/cards/connect?issuer=0303",
+      clearPending,
+      container: wizardContainer,
+      doc,
+    }),
+    "focused",
+  )
+  assert.equal(wizardFocused, 1)
+  assert.equal(pending, "")
+
+  // Subsequent visit to CardsOverview does NOT trigger stale focus handoff
+  assert.equal(
+    applyDisconnectFocusStep({
+      pendingFromKey: pending,
+      currentRouteKey: "/cards",
+      clearPending,
+      container: overviewContainer,
+      doc,
+    }),
+    "none",
+  )
+  assert.equal(overviewFocused, 0)
+
+  // Returning directly to CardsOverview focuses overview heading cleanly, and skips focus steal if user moved focus elsewhere
+  pending = "/cards/issuer/0304"
+  const externalControl = { isConnected: true }
+  doc.activeElement = externalControl
+  assert.equal(
+    applyDisconnectFocusStep({
+      pendingFromKey: pending,
+      currentRouteKey: "/cards",
+      clearPending,
+      container: overviewContainer,
+      doc,
+    }),
+    "cleared",
+  )
+  assert.equal(overviewFocused, 0)
+  assert.equal(pending, "")
+
+  pending = "/cards/issuer/0304"
+  doc.activeElement = doc.body
+  assert.equal(
+    applyDisconnectFocusStep({
+      pendingFromKey: pending,
+      currentRouteKey: "/cards",
+      clearPending,
+      container: overviewContainer,
+      doc,
+    }),
+    "focused",
+  )
+  assert.equal(overviewFocused, 1)
+  assert.equal(pending, "")
+})
+
+test("resolveMutationFollowUp revalidates destination after cross-route mutation or error while visible and defers while hidden", () => {
+  assert.equal(
+    resolveMutationFollowUp({
+      routeChanged: true,
+      hasOverviewResult: true,
+      hadError: false,
+      visible: true,
+    }),
+    "revalidate",
+  )
+  assert.equal(
+    resolveMutationFollowUp({
+      routeChanged: true,
+      hasOverviewResult: true,
+      hadError: false,
+      visible: false,
+    }),
+    "defer",
+  )
+  assert.equal(
+    resolveMutationFollowUp({
+      routeChanged: false,
+      hasOverviewResult: true,
+      hadError: false,
+      visible: true,
+    }),
+    "apply_only",
+  )
+  assert.equal(
+    resolveMutationFollowUp({
+      routeChanged: false,
+      hasOverviewResult: false,
+      hadError: true,
+      visible: true,
+    }),
+    "revalidate",
+  )
+  assert.equal(
+    resolveMutationFollowUp({
+      routeChanged: false,
+      hasOverviewResult: false,
+      hadError: true,
+      visible: false,
+    }),
+    "defer",
+  )
 })

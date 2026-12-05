@@ -1,12 +1,9 @@
-import { useEffect, useLayoutEffect, useRef } from "react"
 import { ArrowUpRight, ChevronRight, Plus, WalletCards } from "lucide-react"
 import { formatNumber } from "../../core/client.js"
 import { Button } from "../../ui/Button.jsx"
 import { EmptyState, StatusBadge } from "../../ui/Feedback.jsx"
 import { CardPreview, ConnectionFreshness, IssuerMark } from "./CardPlate.jsx"
 import { buildOverviewDerivation, issuerSelectionPath, transactionsPath } from "./cards-utils.js"
-
-const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 function RegisteredCard({ card, navigate }) {
   const path = `/cards/${card.id}`
@@ -42,20 +39,7 @@ function RegisteredCard({ card, navigate }) {
 /**
  * Cards overview workspace displaying registered card plates, archived cards disclosure, and connected issuers.
  */
-export function CardsOverview({
-  overview,
-  navigate,
-  focusHeading = false,
-  onHeadingFocused,
-}) {
-  const headingRef = useRef(null)
-
-  useIsomorphicLayoutEffect(() => {
-    if (!focusHeading) return
-    headingRef.current?.focus({ preventScroll: true })
-    onHeadingFocused?.()
-  }, [focusHeading, onHeadingFocused])
-
+export function CardsOverview({ overview, navigate }) {
   const {
     registered,
     connected,
@@ -74,7 +58,6 @@ export function CardsOverview({
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1
-            ref={headingRef}
             tabIndex={-1}
             data-cards-heading=""
             className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"

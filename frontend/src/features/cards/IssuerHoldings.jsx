@@ -16,6 +16,7 @@ export function IssuerHoldings({
   navigate,
   back,
   update,
+  runMutation,
   notify,
   onDisconnected,
 }) {
@@ -65,21 +66,52 @@ export function IssuerHoldings({
   const disconnectLabel = connection.disconnect_pending ? "연결 해제 다시 시도" : "카드사 연결 해제"
   const canReauthenticate = (overview?.issuers ?? []).some((option) => option.code === issuer)
 
-  async function runWithAbort(kind, fn) {
-    if (busy) return
+  async function executeLocalMutation(operation, { recoverOnError = true } = {}) {
     controllerRef.current?.abort()
     const controller = new AbortController()
     controllerRef.current = controller
+    try {
+      const result = await operation(controller.signal)
+      if (controller.signal.aborted || !mountedRef.current) {
+        const aborted = new Error("Aborted")
+        aborted.name = "AbortError"
+        throw aborted
+      }
+      update?.(result)
+      return result
+    } catch (error) {
+      if (controller.signal.aborted || !mountedRef.current || error?.name === "AbortError") {
+        throw error
+      }
+      if (recoverOnError && error?.status !== 409) {
+        try {
+          const fresh = await request("/cards", { signal: controller.signal })
+          if (!controller.signal.aborted && mountedRef.current) {
+            update?.(fresh)
+          }
+        } catch {
+          // Preserve original failure message.
+        }
+      }
+      throw error
+    } finally {
+      if (controllerRef.current === controller) {
+        controllerRef.current = null
+      }
+    }
+  }
+
+  const executeMutation = runMutation ?? executeLocalMutation
+
+  async function runWithAction(kind, fn) {
+    if (busy) return
     const gen = (requestGenRef.current += 1)
     setBusy(kind)
     setIssue("")
     if (kind !== "disconnect") setHoldingsNotice("")
     try {
-      await fn(controller, gen)
+      await fn(gen)
     } finally {
-      if (controllerRef.current === controller) {
-        controllerRef.current = null
-      }
       if (mountedRef.current && requestGenRef.current === gen) {
         setBusy("")
       }
@@ -87,84 +119,59 @@ export function IssuerHoldings({
   }
 
   async function disconnect() {
-    await runWithAbort("disconnect", async (controller, gen) => {
+    await runWithAction("disconnect", async (gen) => {
       try {
-        const result = await request(`/cards/connections/${issuer}`, {
-          method: "DELETE",
-          signal: controller.signal,
-        })
-        if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
+        await executeMutation((signal) =>
+          request(`/cards/connections/${issuer}`, {
+            method: "DELETE",
+            signal,
+          }),
+        )
+        if (!mountedRef.current || requestGenRef.current !== gen) return
         navigatingAwayRef.current = true
         setConfirming(false)
-        update(result)
         onDisconnected?.()
         notify(`${connection.issuer_name} 연결을 해제했어요.`)
         back("/cards")
       } catch (error) {
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          requestGenRef.current !== gen ||
-          error?.name === "AbortError"
-        ) {
+        if (!mountedRef.current || requestGenRef.current !== gen || error?.name === "AbortError") {
           return
         }
         setIssue(error.message)
-        if (error.status !== 409) {
-          try {
-            const fresh = await request("/cards", { signal: controller.signal })
-            if (!controller.signal.aborted && mountedRef.current && requestGenRef.current === gen) {
-              update(fresh)
-            }
-          } catch {
-            // Preserve disconnect failure message.
-          }
-        }
       }
     })
   }
 
   async function refresh() {
-    await runWithAbort("refresh", async (controller, gen) => {
+    await runWithAction("refresh", async (gen) => {
       try {
-        const result = await request(`/cards/refresh?issuer=${issuer}`, {
-          method: "POST",
-          signal: controller.signal,
-        })
-        if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
-        update(result)
+        await executeMutation((signal) =>
+          request(`/cards/refresh?issuer=${issuer}`, {
+            method: "POST",
+            signal,
+          }),
+        )
+        if (!mountedRef.current || requestGenRef.current !== gen) return
         notify("거래 내역을 갱신했어요.")
       } catch (error) {
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          requestGenRef.current !== gen ||
-          error?.name === "AbortError"
-        ) {
+        if (!mountedRef.current || requestGenRef.current !== gen || error?.name === "AbortError") {
           return
         }
         setIssue(error.message)
-        try {
-          const fresh = await request("/cards", { signal: controller.signal })
-          if (!controller.signal.aborted && mountedRef.current && requestGenRef.current === gen) {
-            update(fresh)
-          }
-        } catch {
-          // Preserve refresh error.
-        }
       }
     })
   }
 
   async function reloadHoldings() {
-    await runWithAbort("discover", async (controller, gen) => {
+    await runWithAction("discover", async (gen) => {
       try {
-        const result = await request(`/cards/connections/${issuer}/discover`, {
-          method: "POST",
-          signal: controller.signal,
-        })
-        if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
-        update(result)
+        const result = await executeMutation((signal) =>
+          request(`/cards/connections/${issuer}/discover`, {
+            method: "POST",
+            signal,
+          }),
+        )
+        if (!mountedRef.current || requestGenRef.current !== gen) return
         const count = result.cards.filter(
           (card) => card.issuer === issuer && card.available && !card.registered,
         ).length
@@ -174,23 +181,10 @@ export function IssuerHoldings({
           }`,
         )
       } catch (error) {
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          requestGenRef.current !== gen ||
-          error?.name === "AbortError"
-        ) {
+        if (!mountedRef.current || requestGenRef.current !== gen || error?.name === "AbortError") {
           return
         }
         setIssue(error.message)
-        try {
-          const fresh = await request("/cards", { signal: controller.signal })
-          if (!controller.signal.aborted && mountedRef.current && requestGenRef.current === gen) {
-            update(fresh)
-          }
-        } catch {
-          // Preserve discover error.
-        }
       }
     })
   }
@@ -223,7 +217,9 @@ export function IssuerHoldings({
         <div className="min-w-0">
           <h1
             id="issuer-cards-title"
-            className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink"
+            tabIndex={-1}
+            data-cards-heading=""
+            className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
           >
             보유 카드 관리
           </h1>

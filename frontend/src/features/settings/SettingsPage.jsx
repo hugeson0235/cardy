@@ -257,6 +257,18 @@ function AccountExport() {
       }
       const blob = await response.blob()
       if (controller.signal.aborted || !mountedRef.current) return
+      if (blob.type && !isExactJsonContentType(blob.type)) {
+        throw new Error("다운로드 응답을 확인할 수 없어요. 다시 시도해 주세요.")
+      }
+      if (typeof blob.text === "function") {
+        const text = await blob.text()
+        if (controller.signal.aborted || !mountedRef.current) return
+        try {
+          JSON.parse(text)
+        } catch {
+          throw new Error("다운로드 응답을 확인할 수 없어요. 다시 시도해 주세요.")
+        }
+      }
       const url = URL.createObjectURL(blob)
       const link = document.createElement("a")
       link.href = url

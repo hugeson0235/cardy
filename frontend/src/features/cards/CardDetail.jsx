@@ -11,7 +11,7 @@ import { transactionsPath } from "./cards-utils.js"
 /**
  * Individual card detail view with transaction navigation, registration, and unregister confirmation modal.
  */
-export function CardDetail({ card, linked, navigate, back, update, notify }) {
+export function CardDetail({ card, linked, navigate, back, update, runMutation, notify }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [confirming, setConfirming] = useState(false)
@@ -35,46 +35,60 @@ export function CardDetail({ card, linked, navigate, back, update, notify }) {
 
   const history = Boolean(card?.registered || card?.unregistered_at)
 
-  async function changeRegistration() {
-    if (!card || busy) return
+  async function executeLocalMutation(operation) {
     controllerRef.current?.abort()
     const controller = new AbortController()
     controllerRef.current = controller
+    try {
+      const result = await operation(controller.signal)
+      if (controller.signal.aborted || !mountedRef.current) {
+        const aborted = new Error("Aborted")
+        aborted.name = "AbortError"
+        throw aborted
+      }
+      update?.(result)
+      return result
+    } finally {
+      if (controllerRef.current === controller) {
+        controllerRef.current = null
+      }
+    }
+  }
+
+  const executeMutation = runMutation ?? executeLocalMutation
+
+  async function changeRegistration() {
+    if (!card || busy) return
     const gen = (requestGenRef.current += 1)
     const wasRegistered = Boolean(card.registered)
 
     setBusy(true)
     setError("")
     try {
-      const result = wasRegistered
-        ? await request(`/cards/${card.id}/registration`, {
-            method: "DELETE",
-            signal: controller.signal,
-          })
-        : await request("/cards/register", {
-            method: "POST",
-            body: { card_ids: [card.id] },
-            signal: controller.signal,
-          })
-      if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
-      update(result)
+      const result = await executeMutation(
+        (signal) =>
+          wasRegistered
+            ? request(`/cards/${card.id}/registration`, {
+                method: "DELETE",
+                signal,
+              })
+            : request("/cards/register", {
+                method: "POST",
+                body: { card_ids: [card.id] },
+                signal,
+              }),
+        { recoverOnError: false },
+      )
+      if (!mountedRef.current || requestGenRef.current !== gen) return
       setSummary(result.registration || null)
       if (wasRegistered) notify("카드 등록을 해제했어요.")
       setConfirming(false)
     } catch (issue) {
-      if (
-        controller.signal.aborted ||
-        !mountedRef.current ||
-        requestGenRef.current !== gen ||
-        issue?.name === "AbortError"
-      ) {
+      if (!mountedRef.current || requestGenRef.current !== gen || issue?.name === "AbortError") {
         return
       }
       setError(issue.message)
     } finally {
-      if (controllerRef.current === controller) {
-        controllerRef.current = null
-      }
       if (mountedRef.current && requestGenRef.current === gen) {
         setBusy(false)
       }
@@ -114,7 +128,9 @@ export function CardDetail({ card, linked, navigate, back, update, notify }) {
             <div className="min-w-0">
               <h1
                 id="card-detail-title"
-                className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink break-words"
+                tabIndex={-1}
+                data-cards-heading=""
+                className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink break-words outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
               >
                 {card.label}
               </h1>

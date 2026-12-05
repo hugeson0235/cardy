@@ -29,7 +29,8 @@ export function EmailChangeSection({
   const docVisible = useDocumentVisible()
   const [editor, setEditor] = useState(false)
   const [editorKey, setEditorKey] = useState(0)
-  const [busy, setBusy] = useState(false)
+  const [tokenBusy, setTokenBusy] = useState(false)
+  const [requestBusy, setRequestBusy] = useState(false)
   const [issue, setIssue] = useState(null)
   const [notice, setNotice] = useState("")
   const [status, setStatus] = useState(null)
@@ -43,10 +44,12 @@ export function EmailChangeSection({
   const mountedRef = useRef(true)
   const statusControllerRef = useRef(null)
   const previewControllerRef = useRef(null)
-  const actionControllerRef = useRef(null)
+  const tokenActionControllerRef = useRef(null)
+  const requestActionControllerRef = useRef(null)
   const statusGenRef = useRef(0)
   const previewGenRef = useRef(0)
-  const actionGenRef = useRef(0)
+  const tokenActionGenRef = useRef(0)
+  const requestActionGenRef = useRef(0)
   const activeTokenRef = useRef("")
   const emailFieldId = useId()
   const passwordFieldId = useId()
@@ -56,6 +59,7 @@ export function EmailChangeSection({
   const verified = user?.verification_status === "verified"
   const confirmation = Boolean(emailToken)
   const displayed = confirmation || editor
+  const busy = confirmation ? tokenBusy : requestBusy
   const reviewed = preview?.token === emailToken ? preview : null
   const scopedIssue = issue?.scope === tokenScope ? issue.error : null
   const pending = status?.pending
@@ -66,23 +70,26 @@ export function EmailChangeSection({
       mountedRef.current = false
       statusGenRef.current += 1
       previewGenRef.current += 1
-      actionGenRef.current += 1
+      tokenActionGenRef.current += 1
+      requestActionGenRef.current += 1
       statusControllerRef.current?.abort()
       statusControllerRef.current = null
       previewControllerRef.current?.abort()
       previewControllerRef.current = null
-      actionControllerRef.current?.abort()
-      actionControllerRef.current = null
+      tokenActionControllerRef.current?.abort()
+      tokenActionControllerRef.current = null
+      requestActionControllerRef.current?.abort()
+      requestActionControllerRef.current = null
     }
   }, [])
 
   useIsomorphicLayoutEffect(() => {
     activeTokenRef.current = tokenScope
     return () => {
-      actionGenRef.current += 1
-      actionControllerRef.current?.abort()
-      actionControllerRef.current = null
-      setBusy(false)
+      tokenActionGenRef.current += 1
+      tokenActionControllerRef.current?.abort()
+      tokenActionControllerRef.current = null
+      setTokenBusy(false)
     }
   }, [tokenScope])
 
@@ -146,7 +153,7 @@ export function EmailChangeSection({
       statusControllerRef.current = null
       win?.removeEventListener("focus", onFocus)
     }
-  }, [userId, user?.email, docVisible, loadStatus])
+  }, [userId, user?.email, tokenScope, docVisible, loadStatus])
 
   const statusSending = Boolean(status?.sending)
   useEffect(() => {
@@ -257,16 +264,16 @@ export function EmailChangeSection({
     const submitToken = tokenScope
     const data = new FormData(event.currentTarget)
 
-    actionControllerRef.current?.abort()
-    const controller = new AbortController()
-    actionControllerRef.current = controller
-    const gen = (actionGenRef.current += 1)
+    if (confirmation) {
+      tokenActionControllerRef.current?.abort()
+      const controller = new AbortController()
+      tokenActionControllerRef.current = controller
+      const gen = (tokenActionGenRef.current += 1)
 
-    setIssue(null)
-    setNotice("")
-    setBusy(true)
-    try {
-      if (confirmation) {
+      setIssue(null)
+      setNotice("")
+      setTokenBusy(true)
+      try {
         const result = await request("/account/email/confirm", {
           method: "POST",
           body: { token: submitToken },
@@ -275,7 +282,7 @@ export function EmailChangeSection({
         if (
           controller.signal.aborted ||
           !mountedRef.current ||
-          actionGenRef.current !== gen ||
+          tokenActionGenRef.current !== gen ||
           activeTokenRef.current !== submitToken ||
           (typeof window !== "undefined" && window.location.hash !== openedAt)
         ) {
@@ -289,63 +296,92 @@ export function EmailChangeSection({
             ? "로그인 이메일을 인증했어요."
             : "로그인 이메일을 변경하고 인증했어요.",
         )
-      } else {
-        const result = await request("/account/email", {
-          method: "POST",
-          body: { email: data.get("email"), password: data.get("password") },
-          signal: controller.signal,
-        })
+        refreshStatus()
+        closeModal()
+      } catch (error) {
         if (
           controller.signal.aborted ||
           !mountedRef.current ||
-          actionGenRef.current !== gen ||
-          activeTokenRef.current !== submitToken
+          tokenActionGenRef.current !== gen ||
+          activeTokenRef.current !== submitToken ||
+          error?.name === "AbortError"
         ) {
           return
         }
-        setStatus({ pending: { email: result.email, expires_at: result.expires_at }, sending: false })
-        setNotice("확인 메일을 보냈어요.")
+        if ([409, 410].includes(error.status)) {
+          setPreview({ token: submitToken, error })
+        } else {
+          setScopedIssue(error)
+        }
+        refreshStatus()
+      } finally {
+        if (tokenActionControllerRef.current === controller) {
+          tokenActionControllerRef.current = null
+        }
+        if (
+          mountedRef.current &&
+          tokenActionGenRef.current === gen &&
+          activeTokenRef.current === submitToken
+        ) {
+          setTokenBusy(false)
+        }
       }
+      return
+    }
+
+    requestActionControllerRef.current?.abort()
+    const controller = new AbortController()
+    requestActionControllerRef.current = controller
+    const gen = (requestActionGenRef.current += 1)
+
+    setIssue(null)
+    setNotice("")
+    setRequestBusy(true)
+    try {
+      const result = await request("/account/email", {
+        method: "POST",
+        body: { email: data.get("email"), password: data.get("password") },
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted || !mountedRef.current || requestActionGenRef.current !== gen) {
+        return
+      }
+      setStatus({ pending: { email: result.email, expires_at: result.expires_at }, sending: false })
+      setNotice("확인 메일을 보냈어요.")
       refreshStatus()
-      closeModal()
+      setEditor(false)
+      if (!activeTokenRef.current) setIssue(null)
     } catch (error) {
       if (
         controller.signal.aborted ||
         !mountedRef.current ||
-        actionGenRef.current !== gen ||
-        activeTokenRef.current !== submitToken ||
+        requestActionGenRef.current !== gen ||
         error?.name === "AbortError"
       ) {
         return
       }
-      if (confirmation && [409, 410].includes(error.status)) {
-        setPreview({ token: submitToken, error })
-      } else {
-        setScopedIssue(error)
+      if (!activeTokenRef.current) {
+        setIssue({ scope: "", error })
       }
       refreshStatus()
     } finally {
-      if (actionControllerRef.current === controller) {
-        actionControllerRef.current = null
+      if (requestActionControllerRef.current === controller) {
+        requestActionControllerRef.current = null
       }
-      if (
-        mountedRef.current &&
-        actionGenRef.current === gen &&
-        activeTokenRef.current === submitToken
-      ) {
-        setBusy(false)
+      if (mountedRef.current && requestActionGenRef.current === gen) {
+        setRequestBusy(false)
       }
     }
   }
 
   async function cancelRequest() {
-    if (busy || !canceling) return
-    actionControllerRef.current?.abort()
+    if (requestBusy || !canceling) return
+    requestActionControllerRef.current?.abort()
     const controller = new AbortController()
-    actionControllerRef.current = controller
-    const gen = (actionGenRef.current += 1)
+    requestActionControllerRef.current = controller
+    const gen = (requestActionGenRef.current += 1)
 
-    setBusy(true)
+    setRequestBusy(true)
     setIssue(null)
     try {
       await request("/account/email", {
@@ -353,7 +389,7 @@ export function EmailChangeSection({
         body: { email: canceling.email, expires_at: canceling.expires_at },
         signal: controller.signal,
       })
-      if (controller.signal.aborted || !mountedRef.current || actionGenRef.current !== gen) return
+      if (controller.signal.aborted || !mountedRef.current || requestActionGenRef.current !== gen) return
       setStatus({ pending: null, sending: false })
       setNotice("이메일 변경 요청을 취소했어요.")
       closeCancelModal()
@@ -361,19 +397,19 @@ export function EmailChangeSection({
       if (
         controller.signal.aborted ||
         !mountedRef.current ||
-        actionGenRef.current !== gen ||
+        requestActionGenRef.current !== gen ||
         error?.name === "AbortError"
       ) {
         return
       }
-      setScopedIssue(error)
+      setIssue({ scope: activeTokenRef.current, error })
     } finally {
-      if (actionControllerRef.current === controller) {
-        actionControllerRef.current = null
+      if (requestActionControllerRef.current === controller) {
+        requestActionControllerRef.current = null
       }
-      if (mountedRef.current && actionGenRef.current === gen) {
+      if (mountedRef.current && requestActionGenRef.current === gen) {
         refreshStatus()
-        setBusy(false)
+        setRequestBusy(false)
       }
     }
   }
@@ -619,9 +655,9 @@ export function EmailChangeSection({
 
       <Modal
         open={Boolean(canceling)}
-        busy={busy}
+        busy={requestBusy}
         onOpenChange={(open) => {
-          if (!open && !busy) closeCancelModal()
+          if (!open && !requestBusy) closeCancelModal()
         }}
         onCloseAutoFocus={restoreToCancelOrEmailButton}
         title="이메일 변경 요청을 취소할까요?"
@@ -637,7 +673,7 @@ export function EmailChangeSection({
           <Button
             type="button"
             variant="secondary"
-            disabled={busy}
+            disabled={requestBusy}
             onClick={closeCancelModal}
           >
             돌아가기
@@ -645,10 +681,10 @@ export function EmailChangeSection({
           <Button
             type="button"
             variant="danger"
-            disabled={busy}
+            disabled={requestBusy}
             onClick={cancelRequest}
           >
-            {busy ? "취소 중…" : "요청 취소"}
+            {requestBusy ? "취소 중…" : "요청 취소"}
           </Button>
         </div>
       </Modal>

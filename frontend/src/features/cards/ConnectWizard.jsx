@@ -97,6 +97,7 @@ export function ConnectWizard({
   startIssuer = "",
   reconnect = false,
   onChange,
+  runMutation,
   onClose,
   onManage,
   navigate,
@@ -167,6 +168,44 @@ export function ConnectWizard({
     setStage(1)
   }
 
+  async function executeLocalMutation(operation, { recoverOnError = true } = {}) {
+    controllerRef.current?.abort()
+    const controller = new AbortController()
+    controllerRef.current = controller
+    try {
+      const result = await operation(controller.signal)
+      if (controller.signal.aborted || !mountedRef.current) {
+        const aborted = new Error("Aborted")
+        aborted.name = "AbortError"
+        throw aborted
+      }
+      onChange?.(result)
+      return result
+    } catch (issue) {
+      if (controller.signal.aborted || !mountedRef.current || issue?.name === "AbortError") {
+        throw issue
+      }
+      if (recoverOnError && issue?.status !== 409) {
+        try {
+          const fresh = await request("/cards", { signal: controller.signal })
+          if (!controller.signal.aborted && mountedRef.current) {
+            onChange?.(fresh)
+            if (issue && typeof issue === "object") issue.freshOverview = fresh
+          }
+        } catch {
+          // Preserve original error.
+        }
+      }
+      throw issue
+    } finally {
+      if (controllerRef.current === controller) {
+        controllerRef.current = null
+      }
+    }
+  }
+
+  const executeMutation = runMutation ?? executeLocalMutation
+
   async function discover(event) {
     event.preventDefault()
     if (busy) return
@@ -177,58 +216,40 @@ export function ConnectWizard({
     const fields = new FormData(event.currentTarget)
     const username = String(fields.get("id") ?? "")
     const password = String(fields.get("password") ?? "")
-
-    controllerRef.current?.abort()
-    const controller = new AbortController()
-    controllerRef.current = controller
     const gen = (requestGenRef.current += 1)
 
     setBusy(true)
     setError("")
     try {
-      const result = await request("/cards/connections", {
-        method: "POST",
-        body: { issuer, username, password },
-        signal: controller.signal,
-      })
-      if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
-      onChange?.(result)
+      await executeMutation((signal) =>
+        request("/cards/connections", {
+          method: "POST",
+          body: { issuer, username, password },
+          signal,
+        }),
+      )
+      if (!mountedRef.current || requestGenRef.current !== gen) return
       setChosen([])
       setStage(3)
     } catch (issue) {
-      if (
-        controller.signal.aborted ||
-        !mountedRef.current ||
-        requestGenRef.current !== gen ||
-        issue?.name === "AbortError"
-      ) {
+      if (!mountedRef.current || requestGenRef.current !== gen || issue?.name === "AbortError") {
         return
       }
       setError(issue.message)
-      if (issue.status !== 409) {
-        try {
-          const fresh = await request("/cards", { signal: controller.signal })
-          if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
-          onChange?.(fresh)
-          if (
-            !link &&
-            fresh.connections.some(
-              (connection) => connection.issuer === issuer && !connection.disconnect_pending,
-            )
-          ) {
-            setError(
-              `${issue.message} 카드사 연결은 저장됐어요. 보유 카드 확인을 다시 시도할 수 있어요.`,
-            )
-            setStage(3)
-          }
-        } catch {
-          // Retain original connection error if fallback overview fetch fails.
-        }
+      const fresh = issue.freshOverview
+      if (
+        issue.status !== 409 &&
+        !link &&
+        fresh?.connections?.some(
+          (connection) => connection.issuer === issuer && !connection.disconnect_pending,
+        )
+      ) {
+        setError(
+          `${issue.message} 카드사 연결은 저장됐어요. 보유 카드 확인을 다시 시도할 수 있어요.`,
+        )
+        setStage(3)
       }
     } finally {
-      if (controllerRef.current === controller) {
-        controllerRef.current = null
-      }
       if (mountedRef.current && requestGenRef.current === gen) {
         setBusy(false)
       }
@@ -237,44 +258,28 @@ export function ConnectWizard({
 
   async function loadChoices() {
     if (busy || reloading) return
-    controllerRef.current?.abort()
-    const controller = new AbortController()
-    controllerRef.current = controller
     const gen = (requestGenRef.current += 1)
 
     setError("")
     setReloading(true)
     try {
-      const result = await request(`/cards/connections/${issuer}/discover`, {
-        method: "POST",
-        signal: controller.signal,
-      })
-      if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
+      const result = await executeMutation((signal) =>
+        request(`/cards/connections/${issuer}/discover`, {
+          method: "POST",
+          signal,
+        }),
+      )
+      if (!mountedRef.current || requestGenRef.current !== gen) return
       setChosen((ids) => reconcileSelectedCardIds(ids, result.cards, issuer))
-      onChange?.(result)
     } catch (issue) {
-      if (
-        controller.signal.aborted ||
-        !mountedRef.current ||
-        requestGenRef.current !== gen ||
-        issue?.name === "AbortError"
-      ) {
+      if (!mountedRef.current || requestGenRef.current !== gen || issue?.name === "AbortError") {
         return
       }
       setError(issue.message)
-      try {
-        const fresh = await request("/cards", { signal: controller.signal })
-        if (!controller.signal.aborted && mountedRef.current && requestGenRef.current === gen) {
-          setChosen((ids) => reconcileSelectedCardIds(ids, fresh.cards, issuer))
-          onChange?.(fresh)
-        }
-      } catch {
-        // Retain discover error.
+      if (issue.freshOverview) {
+        setChosen((ids) => reconcileSelectedCardIds(ids, issue.freshOverview.cards, issuer))
       }
     } finally {
-      if (controllerRef.current === controller) {
-        controllerRef.current = null
-      }
       if (mountedRef.current && requestGenRef.current === gen) {
         setReloading(false)
       }
@@ -288,21 +293,19 @@ export function ConnectWizard({
       if (!validCardIds.length && chosen.length) setChosen([])
       return
     }
-    controllerRef.current?.abort()
-    const controller = new AbortController()
-    controllerRef.current = controller
     const gen = (requestGenRef.current += 1)
 
     setBusy(true)
     setError("")
     try {
-      const result = await request("/cards/register", {
-        method: "POST",
-        body: { card_ids: validCardIds },
-        signal: controller.signal,
-      })
-      if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
-      onChange?.(result)
+      const result = await executeMutation((signal) =>
+        request("/cards/register", {
+          method: "POST",
+          body: { card_ids: validCardIds },
+          signal,
+        }),
+      )
+      if (!mountedRef.current || requestGenRef.current !== gen) return
       if (result.registration) {
         setSummary(result.registration)
         setStage(4)
@@ -310,28 +313,14 @@ export function ConnectWizard({
         onManage?.()
       }
     } catch (issue) {
-      if (
-        controller.signal.aborted ||
-        !mountedRef.current ||
-        requestGenRef.current !== gen ||
-        issue?.name === "AbortError"
-      ) {
+      if (!mountedRef.current || requestGenRef.current !== gen || issue?.name === "AbortError") {
         return
       }
       setError(issue.message)
-      try {
-        const fresh = await request("/cards", { signal: controller.signal })
-        if (!controller.signal.aborted && mountedRef.current && requestGenRef.current === gen) {
-          setChosen((ids) => reconcileSelectedCardIds(ids, fresh.cards, issuer))
-          onChange?.(fresh)
-        }
-      } catch {
-        // Retain registration error.
+      if (issue.freshOverview) {
+        setChosen((ids) => reconcileSelectedCardIds(ids, issue.freshOverview.cards, issuer))
       }
     } finally {
-      if (controllerRef.current === controller) {
-        controllerRef.current = null
-      }
       if (mountedRef.current && requestGenRef.current === gen) {
         setBusy(false)
       }
@@ -358,6 +347,7 @@ export function ConnectWizard({
           id="connect-title"
           ref={headingRef}
           tabIndex={-1}
+          data-cards-heading=""
           className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
         >
           {title}

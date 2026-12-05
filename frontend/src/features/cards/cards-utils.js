@@ -122,6 +122,70 @@ export function buildOverviewDerivation(overview) {
   }
 }
 
+/**
+ * Build a normalized key identifying the current `/cards*` route and query string.
+ */
+export function cardsRouteKey(route = "/cards", search = "") {
+  const query = String(search || "").replace(/^\?/, "")
+  return query ? `${route}?${query}` : route
+}
+
+/**
+ * Resolve whether a pending post-disconnect focus handoff should wait, focus the destination heading, or do nothing.
+ */
+export function resolveDisconnectFocusAction({ pendingFromKey, currentRouteKey }) {
+  if (!pendingFromKey) return "none"
+  if (currentRouteKey === pendingFromKey) return "wait"
+  return "focus"
+}
+
+/**
+ * Apply the post-disconnect destination focus handoff synchronously and clear the pending state immediately.
+ */
+export function applyDisconnectFocusStep({
+  pendingFromKey,
+  currentRouteKey,
+  clearPending,
+  container,
+  doc = typeof document === "undefined" ? null : document,
+}) {
+  const action = resolveDisconnectFocusAction({ pendingFromKey, currentRouteKey })
+  if (action !== "focus") return action
+  clearPending?.()
+  if (!container) return "cleared"
+
+  const active = doc?.activeElement
+  const focusNeutral =
+    !active ||
+    active.isConnected === false ||
+    (doc && (active === doc.body || active === doc.documentElement)) ||
+    active === container
+
+  const target =
+    container.querySelector?.("[data-cards-heading]") ??
+    container.querySelector?.("h1") ??
+    container
+  if (focusNeutral && typeof target?.focus === "function") {
+    target.focus({ preventScroll: true })
+    return "focused"
+  }
+  return "cleared"
+}
+
+/**
+ * Determine whether a workspace card mutation should trigger follow-up `/cards` revalidation on settlement.
+ */
+export function resolveMutationFollowUp({
+  routeChanged = false,
+  hasOverviewResult = false,
+  hadError = false,
+  visible = true,
+}) {
+  const needsRevalidate = routeChanged || hadError || !hasOverviewResult
+  if (!needsRevalidate) return "apply_only"
+  return visible ? "revalidate" : "defer"
+}
+
 function subscribeVisibility(callback) {
   if (typeof document === "undefined") return () => {}
   document.addEventListener("visibilitychange", callback)

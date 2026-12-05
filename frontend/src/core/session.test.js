@@ -9,6 +9,7 @@ import { useApiQuery } from "./session.js"
 function mountHook(renderHook) {
   const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
   const states = []
+  const refs = []
   const committedEffects = []
   let stagedEffects = []
   let hookIndex = 0
@@ -44,6 +45,13 @@ function mountHook(renderHook) {
         }
       }
       return [states[idx], setState]
+    },
+    useRef(initial) {
+      const idx = hookIndex++
+      if (!(idx in refs)) {
+        refs[idx] = { current: initial }
+      }
+      return refs[idx]
     },
     useEffect(create, deps) {
       const idx = hookIndex++
@@ -292,7 +300,101 @@ test("useApiQuery revalidates with loading:true when re-enabled with keepData=tr
   const errored = hook.rerenderIfNeeded()
   assert.equal(errored.status, 403)
   assert.equal(errored.error, "접근 권한이 없어요.")
+  assert.equal(errored.data, null)
+  assert.equal(errored.revision, null)
   assert.equal(errored.loading, false)
+
+  hook.unmount()
+})
+
+test("useApiQuery never retains prior-revision rows when keepData turns off during a failing refresh and then turns back on", async (t) => {
+  const originalFetch = globalThis.fetch
+  const pending = []
+  globalThis.fetch = (_url, init) => {
+    const req = deferred()
+    pending.push({ req, signal: init?.signal })
+    return req.promise
+  }
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const hook = mountHook(({ path, revision, enabled, keepData }) =>
+    useApiQuery(path, revision, { enabled, keepData }),
+  )
+
+  // 1. Revision 0 succeeds with keepData=true
+  hook.render({ path: "/groups/4/ledger", revision: 0, enabled: true, keepData: true })
+  pending[0].req.resolve(jsonResponse({ rows: [{ id: 10, revision: 0 }] }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const rev0 = hook.rerenderIfNeeded()
+  assert.deepEqual(rev0.data, { rows: [{ id: 10, revision: 0 }] })
+  assert.equal(rev0.revision, 0)
+
+  // 2. Start revision 1 refresh with keepData=true
+  const rev1Pending = hook.render({ path: "/groups/4/ledger", revision: 1, enabled: true, keepData: true })
+  assert.deepEqual(rev1Pending.data, { rows: [{ id: 10, revision: 0 }] })
+  assert.equal(rev1Pending.revision, 0)
+  assert.equal(rev1Pending.loading, true)
+  assert.equal(pending.length, 2)
+
+  // 3. Caller turns keepData OFF while revision 1 request is still pending
+  const rev1NoKeep = hook.render({ path: "/groups/4/ledger", revision: 1, enabled: true, keepData: false })
+  assert.equal(rev1NoKeep.data, null)
+  assert.equal(rev1NoKeep.revision, null)
+  assert.equal(rev1NoKeep.loading, true)
+
+  // 4. Revision 1 request fails with 500
+  pending[1].req.resolve(jsonResponse({ detail: "일시적인 오류" }, 500))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const failed = hook.rerenderIfNeeded()
+  assert.equal(failed.status, 500)
+  assert.equal(failed.error, "일시적인 오류")
+  assert.equal(failed.data, null)
+  assert.equal(failed.revision, null)
+  assert.equal(failed.loading, false)
+
+  // 5. Turning keepData back ON must NOT expose prior revision 0 rows or mark revision 1 satisfied
+  const keepBackOn = hook.render({ path: "/groups/4/ledger", revision: 1, enabled: true, keepData: true })
+  assert.equal(keepBackOn.data, null)
+  assert.equal(keepBackOn.revision, null)
+  assert.equal(keepBackOn.error, "일시적인 오류")
+  assert.equal(keepBackOn.status, 500)
+  assert.equal(keepBackOn.loading, false)
+
+  hook.unmount()
+})
+
+test("useApiQuery keeps prior revision number (not failed revision) on transient 500 while keepData stays true", async (t) => {
+  const originalFetch = globalThis.fetch
+  const pending = []
+  globalThis.fetch = (_url, init) => {
+    const req = deferred()
+    pending.push({ req, signal: init?.signal })
+    return req.promise
+  }
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const hook = mountHook(({ path, revision, enabled, keepData }) =>
+    useApiQuery(path, revision, { enabled, keepData }),
+  )
+
+  hook.render({ path: "/groups/5", revision: 0, enabled: true, keepData: true })
+  pending[0].req.resolve(jsonResponse({ group: { name: "우리집" } }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(hook.rerenderIfNeeded().revision, 0)
+
+  hook.render({ path: "/groups/5", revision: 1, enabled: true, keepData: true })
+  pending[1].req.resolve(jsonResponse({ detail: "잠시 후 다시 시도" }, 500))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const failed = hook.rerenderIfNeeded()
+  assert.deepEqual(failed.data, { group: { name: "우리집" } })
+  assert.equal(failed.revision, 0)
+  assert.equal(failed.error, "잠시 후 다시 시도")
+  assert.equal(failed.status, 500)
+  assert.equal(failed.loading, false)
 
   hook.unmount()
 })

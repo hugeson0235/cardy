@@ -144,7 +144,7 @@ export function PublicHelp({ email = "", cards = false }) {
       {reference ? (
         <div
           role="status"
-          className="mt-5 rounded-[var(--radius-control)] border border-[#A7F3D0] bg-positive-soft px-4 py-3.5 text-sm leading-[1.6] text-ink"
+          className="mt-5 rounded-[var(--radius-control)] border border-positive/25 bg-positive-soft px-4 py-3.5 text-sm leading-[1.6] text-ink"
         >
           문의가 접수됐어요. 접수 번호는{" "}
           <strong className="font-semibold text-positive tabular-nums">{reference}</strong>예요.

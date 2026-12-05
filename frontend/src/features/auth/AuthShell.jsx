@@ -68,7 +68,7 @@ export function AuthError({ message }) {
   return (
     <p
       role="alert"
-      className="rounded-[var(--radius-control)] border border-[#FECACA] bg-negative-soft px-3.5 py-2.5 text-[13px] leading-[1.5] text-negative break-words"
+      className="rounded-[var(--radius-control)] border border-negative/25 bg-negative-soft px-3.5 py-2.5 text-[13px] leading-[1.5] text-negative break-words"
     >
       {message}
     </p>
@@ -124,17 +124,17 @@ export function AuthShell({ children, navigate, context }) {
       aria-label="CardNote 계정"
       className="min-h-dvh bg-surface min-[821px]:grid min-[821px]:grid-cols-[44%_56%]"
     >
-      <aside className="hidden min-[821px]:flex min-[821px]:flex-col min-[821px]:justify-between bg-accent px-8 py-10 text-white lg:px-12 xl:px-14 xl:py-12">
+      <aside className="hidden min-[821px]:flex min-[821px]:flex-col min-[821px]:justify-between bg-accent px-7 py-10 text-white lg:px-10 xl:px-12 xl:py-12">
         <div>
           <Brand light />
         </div>
 
-        <div className="my-auto max-w-[420px] py-8">
+        <div className="my-auto max-w-[440px] py-8">
           <h2 className="text-[28px] leading-[1.24] font-bold tracking-[-0.03em] text-white break-keep lg:text-[32px]">
             내 카드 지출을 한눈에, 공유는 확인한 범위만.
           </h2>
-          <p className="mt-3.5 text-[15px] leading-[1.6] text-white/85 break-keep">
-            카드 거래를 월별로 정리하고, 내가 확인한 조건의 거래만 그룹과 공유하세요.
+          <p className="mt-3.5 text-[14px] leading-[1.6] text-white/85 whitespace-nowrap">
+            카드 지출을 정리하고 필요한 내역만 공유하세요.
           </p>
 
           <div

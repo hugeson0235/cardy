@@ -1,0 +1,122 @@
+from contextlib import asynccontextmanager
+import asyncio
+import logging
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import account, cards, categories, dashboard, groups, identity
+from .assistant_gateway import LetsurGateway
+from .codef import create_provider
+from .config import Settings
+from .db import Database
+from .mail import create_mailer
+
+
+_STATIC = Path(__file__).resolve().parent / "static"
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+_LOGGER = logging.getLogger(__name__)
+
+
+async def _schedule(service: cards.CardService, settings: Settings, stopped: asyncio.Event) -> None:
+    while not stopped.is_set():
+        try:
+            await asyncio.to_thread(cards.run_due_syncs, service, settings.sync_hour_kst)
+        except Exception:
+            _LOGGER.error("Scheduled refresh could not complete. The scheduler will retry.")
+        try:
+            await asyncio.wait_for(stopped.wait(), timeout=settings.sync_interval_seconds)
+        except TimeoutError:
+            continue
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    settings.validate()
+    db = Database(settings.db_path)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA, account.SCHEMA)
+        cards.migrate_cards(db)
+        categories.migrate_categories(db)
+        app.state.card_service = cards.CardService(db, create_provider(settings), settings.cipher())
+        stopped = asyncio.Event()
+        tasks = [asyncio.create_task(categories.category_worker(db, app.state.gateway, stopped, mode=settings.codef_mode))]
+        if settings.sync_enabled:
+            tasks.append(asyncio.create_task(_schedule(app.state.card_service, settings, stopped)))
+        try:
+            yield
+        finally:
+            stopped.set()
+            try:
+                await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=3)
+            except TimeoutError:
+                # Durable leases expire if an in-flight provider request is interrupted.
+                pass
+
+    app = FastAPI(title="카드노트", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.settings = settings
+    app.state.db = db
+    app.state.gateway = LetsurGateway.from_settings(settings)
+    app.state.mailer = create_mailer(settings)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, error: RequestValidationError):
+        # Validation errors can contain submitted card credentials or invite tokens.
+        return JSONResponse({"detail": "입력값의 형식이나 길이를 확인하세요."}, status_code=422)
+
+    @app.middleware("http")
+    async def protect_request(request: Request, call_next):
+        origin = request.headers.get("origin")
+        expected = settings.public_origin or f"{request.url.scheme}://{request.url.netloc}"
+        cross_site = request.headers.get("sec-fetch-site") == "cross-site"
+        path = request.scope["path"]
+        root_path = request.scope.get("root_path", "").rstrip("/")
+        if root_path and path.startswith(f"{root_path}/"):
+            path = path[len(root_path):]
+        is_api = path.startswith("/api/")
+        if is_api and request.method not in _SAFE_METHODS and (cross_site or (origin and origin != expected)):
+            response = JSONResponse({"detail": "다른 사이트에서 보낸 요청은 허용되지 않습니다."}, status_code=403)
+        else:
+            response = await call_next(request)
+        if is_api:
+            response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; "
+            "form-action 'self'; frame-ancestors 'none'; object-src 'none'"
+        )
+        return response
+
+    app.include_router(identity.router)
+    app.include_router(account.router)
+    app.include_router(cards.router)
+    app.include_router(cards.transactions_router)
+    app.include_router(groups.router)
+    app.include_router(categories.router)
+    app.include_router(dashboard.router)
+    app.mount("/static", StaticFiles(directory=_STATIC), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def homepage():
+        entry = _STATIC / "ui-index.html"
+        if not entry.is_file():
+            return PlainTextResponse("카드노트 화면을 준비 중입니다.", status_code=503,
+                                     headers={"Cache-Control": "no-store"})
+        return FileResponse(entry, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthcheck():
+        return {"status": "ok"}
+
+    return app
+
+
+app = create_app()

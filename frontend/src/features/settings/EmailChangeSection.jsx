@@ -1,0 +1,604 @@
+import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { Check, Mail } from "lucide-react"
+import { request } from "../../core/client.js"
+import { Button } from "../../ui/Button.jsx"
+import { Modal } from "../../ui/Dialogs.jsx"
+import { StatusBadge } from "../../ui/Feedback.jsx"
+import {
+  formatEmailDeadline,
+  shouldPollEmailStatus,
+  useDocumentVisible,
+} from "./settings-utils.js"
+
+const FIELD_CLASS =
+  "min-h-[44px] w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-ink-tertiary transition-[border-color,background-color] duration-[160ms] ease-[var(--ease-swiss)] focus:border-accent focus:outline-none disabled:bg-subtle disabled:text-ink-tertiary"
+
+/**
+ * Login email status, visibility-gated delivery polling, pending cancellation, and `/settings/email/{token}` confirmation.
+ */
+export function EmailChangeSection({
+  user,
+  emailToken,
+  onUserChange,
+  navigate,
+  onLogout,
+  signingOut = false,
+}) {
+  const docVisible = useDocumentVisible()
+  const [editor, setEditor] = useState(false)
+  const [editorKey, setEditorKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [issue, setIssue] = useState(null)
+  const [notice, setNotice] = useState("")
+  const [status, setStatus] = useState(null)
+  const [statusError, setStatusError] = useState("")
+  const [statusRevision, setStatusRevision] = useState(0)
+  const [preview, setPreview] = useState(null)
+  const [previewRevision, setPreviewRevision] = useState(0)
+  const [canceling, setCanceling] = useState(null)
+
+  const emailButtonRef = useRef(null)
+  const cancelButtonRef = useRef(null)
+  const mountedRef = useRef(true)
+  const statusControllerRef = useRef(null)
+  const previewControllerRef = useRef(null)
+  const actionControllerRef = useRef(null)
+  const statusGenRef = useRef(0)
+  const previewGenRef = useRef(0)
+  const actionGenRef = useRef(0)
+  const emailFieldId = useId()
+  const passwordFieldId = useId()
+
+  const userId = user?.id
+  const tokenScope = emailToken || ""
+  const verified = user?.verification_status === "verified"
+  const confirmation = Boolean(emailToken)
+  const displayed = confirmation || editor
+  const reviewed = preview?.token === emailToken ? preview : null
+  const scopedIssue = issue?.scope === tokenScope ? issue.error : null
+  const pending = status?.pending
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      statusGenRef.current += 1
+      previewGenRef.current += 1
+      actionGenRef.current += 1
+      statusControllerRef.current?.abort()
+      statusControllerRef.current = null
+      previewControllerRef.current?.abort()
+      previewControllerRef.current = null
+      actionControllerRef.current?.abort()
+      actionControllerRef.current = null
+    }
+  }, [])
+
+  const refreshStatus = useCallback(() => {
+    setStatusRevision((generation) => generation + 1)
+  }, [])
+
+  useEffect(() => {
+    if (!docVisible || !userId) {
+      statusControllerRef.current?.abort()
+      statusControllerRef.current = null
+      return undefined
+    }
+
+    function load() {
+      if (typeof document !== "undefined" && document.hidden) return
+      statusControllerRef.current?.abort()
+      const controller = new AbortController()
+      statusControllerRef.current = controller
+      const gen = (statusGenRef.current += 1)
+
+      request("/account/email", { signal: controller.signal })
+        .then((next) => {
+          if (controller.signal.aborted || !mountedRef.current || statusGenRef.current !== gen) return
+          setStatus(next)
+          setStatusError("")
+        })
+        .catch((error) => {
+          if (
+            controller.signal.aborted ||
+            !mountedRef.current ||
+            statusGenRef.current !== gen ||
+            error?.name === "AbortError"
+          ) {
+            return
+          }
+          setStatusError(error.message)
+        })
+        .finally(() => {
+          if (statusControllerRef.current === controller) {
+            statusControllerRef.current = null
+          }
+        })
+    }
+
+    load()
+    const win = typeof window !== "undefined" ? window : null
+    win?.addEventListener("focus", load)
+    return () => {
+      statusControllerRef.current?.abort()
+      statusControllerRef.current = null
+      win?.removeEventListener("focus", load)
+    }
+  }, [userId, user?.email, statusRevision, docVisible])
+
+  useEffect(() => {
+    if (!shouldPollEmailStatus(status, docVisible)) return undefined
+    const timer = setInterval(() => {
+      setStatusRevision((generation) => generation + 1)
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [status?.sending, docVisible])
+
+  useEffect(() => {
+    if (!emailToken || !userId) {
+      previewGenRef.current += 1
+      previewControllerRef.current?.abort()
+      previewControllerRef.current = null
+      return undefined
+    }
+    previewControllerRef.current?.abort()
+    const controller = new AbortController()
+    previewControllerRef.current = controller
+    const gen = (previewGenRef.current += 1)
+    const token = emailToken
+
+    request("/account/email/preview", {
+      method: "POST",
+      body: { token },
+      signal: controller.signal,
+    })
+      .then((data) => {
+        if (controller.signal.aborted || !mountedRef.current || previewGenRef.current !== gen) return
+        setPreview({ token, data })
+      })
+      .catch((error) => {
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          previewGenRef.current !== gen ||
+          error?.name === "AbortError"
+        ) {
+          return
+        }
+        setPreview({ token, error })
+      })
+      .finally(() => {
+        if (previewControllerRef.current === controller) {
+          previewControllerRef.current = null
+        }
+      })
+
+    return () => {
+      controller.abort()
+      if (previewControllerRef.current === controller) {
+        previewControllerRef.current = null
+      }
+    }
+  }, [emailToken, userId, previewRevision])
+
+  function setScopedIssue(error) {
+    setIssue(error ? { scope: tokenScope, error } : null)
+  }
+
+  function closeModal() {
+    setEditor(false)
+    setIssue(null)
+    if (confirmation) {
+      navigate("/settings", { replace: true, scroll: false })
+    }
+  }
+
+  function closeCancelModal() {
+    setCanceling(null)
+    setIssue(null)
+  }
+
+  function restoreToEmailButton(event) {
+    const target = emailButtonRef.current
+    if (!target?.isConnected) return
+    event.preventDefault()
+    target.focus()
+  }
+
+  function restoreToCancelOrEmailButton(event) {
+    const target = cancelButtonRef.current?.isConnected
+      ? cancelButtonRef.current
+      : emailButtonRef.current?.isConnected
+        ? emailButtonRef.current
+        : null
+    if (!target) return
+    event.preventDefault()
+    target.focus()
+  }
+
+  async function submit(event) {
+    event.preventDefault()
+    if (busy || signingOut || (confirmation && !reviewed?.data)) return
+
+    const openedAt = typeof window !== "undefined" ? window.location.hash : ""
+    const data = new FormData(event.currentTarget)
+
+    actionControllerRef.current?.abort()
+    const controller = new AbortController()
+    actionControllerRef.current = controller
+    const gen = (actionGenRef.current += 1)
+
+    setIssue(null)
+    setNotice("")
+    setBusy(true)
+    try {
+      if (confirmation) {
+        const result = await request("/account/email/confirm", {
+          method: "POST",
+          body: { token: emailToken },
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || !mountedRef.current || actionGenRef.current !== gen) return
+        const accepted = onUserChange?.(result.user)
+        if (accepted === false) return
+        if (typeof window !== "undefined" && window.location.hash !== openedAt) return
+        setStatus({ pending: null, sending: false })
+        setNotice(
+          result.user.email === user.email
+            ? "로그인 이메일을 인증했어요."
+            : "로그인 이메일을 변경하고 인증했어요.",
+        )
+      } else {
+        const result = await request("/account/email", {
+          method: "POST",
+          body: { email: data.get("email"), password: data.get("password") },
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || !mountedRef.current || actionGenRef.current !== gen) return
+        setStatus({ pending: { email: result.email, expires_at: result.expires_at }, sending: false })
+        setNotice("확인 메일을 보냈어요.")
+      }
+      refreshStatus()
+      closeModal()
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        actionGenRef.current !== gen ||
+        error?.name === "AbortError"
+      ) {
+        return
+      }
+      if (confirmation && [409, 410].includes(error.status)) {
+        setPreview({ token: emailToken, error })
+      } else {
+        setScopedIssue(error)
+      }
+      refreshStatus()
+    } finally {
+      if (actionControllerRef.current === controller) {
+        actionControllerRef.current = null
+      }
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setBusy(false)
+      }
+    }
+  }
+
+  async function cancelRequest() {
+    if (busy || !canceling) return
+    actionControllerRef.current?.abort()
+    const controller = new AbortController()
+    actionControllerRef.current = controller
+    const gen = (actionGenRef.current += 1)
+
+    setBusy(true)
+    setIssue(null)
+    try {
+      await request("/account/email", {
+        method: "DELETE",
+        body: { email: canceling.email, expires_at: canceling.expires_at },
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted || !mountedRef.current || actionGenRef.current !== gen) return
+      setStatus({ pending: null, sending: false })
+      setNotice("이메일 변경 요청을 취소했어요.")
+      closeCancelModal()
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        !mountedRef.current ||
+        actionGenRef.current !== gen ||
+        error?.name === "AbortError"
+      ) {
+        return
+      }
+      setScopedIssue(error)
+    } finally {
+      if (actionControllerRef.current === controller) {
+        actionControllerRef.current = null
+      }
+      if (mountedRef.current && actionGenRef.current === gen) {
+        refreshStatus()
+        setBusy(false)
+      }
+    }
+  }
+
+  const formError = scopedIssue || reviewed?.error
+
+  return (
+    <div className="grid gap-3 py-3.5 first:pt-0">
+      <div className="grid grid-cols-[34px_minmax(0,1fr)_auto] items-center gap-3">
+        <span
+          aria-hidden="true"
+          className="inline-grid h-[34px] w-[34px] place-items-center rounded-[var(--radius-control)] bg-subtle text-accent"
+        >
+          <Mail size={17} strokeWidth={1.85} />
+        </span>
+
+        <div className="min-w-0">
+          <strong className="block text-sm font-semibold text-ink">로그인 이메일</strong>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-[13px] text-ink-secondary break-all">{user?.email}</span>
+            <StatusBadge tone={verified ? "positive" : "neutral"}>
+              {verified && <Check size={12} strokeWidth={2.2} aria-hidden="true" />}
+              <span>{verified ? "이메일 인증 완료" : "이메일 인증 필요"}</span>
+            </StatusBadge>
+          </div>
+        </div>
+
+        <Button
+          ref={emailButtonRef}
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            setIssue(null)
+            setEditorKey((value) => value + 1)
+            setEditor(true)
+          }}
+        >
+          {verified ? (pending ? "다른 주소 요청" : "이메일 변경") : "이메일 확인"}
+        </Button>
+      </div>
+
+      {pending && (
+        <section
+          aria-label="이메일 변경 대기"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] border border-accent/25 bg-accent-soft px-4 py-3"
+        >
+          <div className="min-w-0 flex-1">
+            <strong className="block text-[13px] font-semibold text-accent">확인 대기 중</strong>
+            <p className="mt-0.5 text-sm font-medium text-ink break-all">{pending.email}</p>
+            <p className="tabular-nums mt-0.5 text-[13px] text-ink-secondary">
+              {formatEmailDeadline(pending.expires_at)}까지 새 주소로 받은 링크를 열어 주세요.
+            </p>
+          </div>
+          <Button
+            ref={cancelButtonRef}
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setIssue(null)
+              setCanceling(pending)
+            }}
+            className="text-accent hover:bg-surface hover:text-accent-hover"
+          >
+            변경 취소
+          </Button>
+        </section>
+      )}
+
+      {status?.sending && (
+        <p className="text-[13px] text-ink-secondary" role="status">
+          새 확인 메일을 보내고 있어요.
+        </p>
+      )}
+
+      {statusError && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[13px] font-medium text-negative break-words" role="alert">
+            {statusError}
+          </p>
+          <Button type="button" variant="link" size="sm" onClick={refreshStatus}>
+            상태 다시 확인
+          </Button>
+        </div>
+      )}
+
+      {notice && (
+        <p className="text-[13px] font-medium text-positive" role="status">
+          {notice}
+        </p>
+      )}
+
+      <Modal
+        open={displayed}
+        busy={busy || signingOut}
+        onOpenChange={(open) => {
+          if (!open && !busy && !signingOut) closeModal()
+        }}
+        onCloseAutoFocus={restoreToEmailButton}
+        title={
+          confirmation
+            ? "로그인 이메일 변경 완료하기"
+            : verified
+              ? "로그인 이메일 변경"
+              : "로그인 이메일 확인"
+        }
+        description={
+          confirmation
+            ? "어느 주소로 로그인할지 확인해 주세요."
+            : verified
+              ? "새 이메일로 보낸 확인 링크를 열면 로그인 주소가 바뀌어요."
+              : "현재 이메일을 확인하거나 새 로그인 주소를 인증할 수 있어요."
+        }
+      >
+        <form
+          key={confirmation ? `confirm:${emailToken}` : `edit:${editorKey}`}
+          className="grid gap-4"
+          onSubmit={submit}
+          aria-busy={busy || signingOut}
+        >
+          {confirmation ? (
+            reviewed?.data ? (
+              <dl className="m-0 grid gap-2.5 rounded-[var(--radius-control)] border border-border bg-subtle p-3.5 text-sm">
+                <div className="grid gap-0.5">
+                  <dt className="text-[13px] text-ink-secondary">현재 로그인 이메일</dt>
+                  <dd className="m-0 text-ink break-all">{reviewed.data.current_email}</dd>
+                </div>
+                <div className="grid gap-0.5">
+                  <dt className="text-[13px] text-ink-secondary">변경할 이메일</dt>
+                  <dd className="m-0 font-semibold text-accent break-all">
+                    {reviewed.data.pending.email}
+                  </dd>
+                </div>
+                <div className="grid gap-0.5">
+                  <dt className="text-[13px] text-ink-secondary">확인 기한</dt>
+                  <dd className="tabular-nums m-0 text-ink">
+                    {formatEmailDeadline(reviewed.data.pending.expires_at)}
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              !reviewed && (
+                <p className="text-[13px] text-ink-secondary" role="status">
+                  변경할 이메일을 확인하고 있어요…
+                </p>
+              )
+            )
+          ) : (
+            <>
+              <div className="grid gap-1.5">
+                <label htmlFor={emailFieldId} className="text-sm font-medium text-ink">
+                  {verified ? "새 이메일" : "확인할 이메일"}
+                </label>
+                <input
+                  id={emailFieldId}
+                  className={FIELD_CLASS}
+                  name="email"
+                  type="email"
+                  required
+                  maxLength={254}
+                  autoComplete="email"
+                  defaultValue={verified ? "" : user?.email || ""}
+                  disabled={busy}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <label htmlFor={passwordFieldId} className="text-sm font-medium text-ink">
+                  현재 비밀번호
+                </label>
+                <input
+                  id={passwordFieldId}
+                  className={FIELD_CLASS}
+                  name="password"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  disabled={busy}
+                />
+              </div>
+            </>
+          )}
+
+          {formError && (
+            <p className="text-[13px] font-medium text-negative break-words" role="alert">
+              {formError.message}
+            </p>
+          )}
+
+          {confirmation && reviewed?.error?.status === 410 && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              disabled={signingOut}
+              onClick={() =>
+                onLogout?.({
+                  stay: true,
+                  reportError: (message) => setScopedIssue({ status: 410, message }),
+                })
+              }
+              className="justify-self-start"
+            >
+              {signingOut ? "로그아웃 중…" : "다른 계정으로 로그인"}
+            </Button>
+          )}
+
+          {confirmation && reviewed?.error && reviewed.error.status !== 410 && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              onClick={() => {
+                setIssue(null)
+                setPreview(null)
+                setPreviewRevision((generation) => generation + 1)
+              }}
+              className="justify-self-start"
+            >
+              링크 다시 확인
+            </Button>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={closeModal}
+              disabled={busy || signingOut}
+            >
+              돌아가기
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busy || signingOut || (confirmation && !reviewed?.data)}
+            >
+              {busy ? "처리 중…" : confirmation ? "이메일 변경 완료" : "확인 메일 보내기"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(canceling)}
+        busy={busy}
+        onOpenChange={(open) => {
+          if (!open && !busy) closeCancelModal()
+        }}
+        onCloseAutoFocus={restoreToCancelOrEmailButton}
+        title="이메일 변경 요청을 취소할까요?"
+        description="취소하면 해당 이메일의 확인 링크가 만료돼요."
+      >
+        <p className="text-sm font-semibold text-ink break-all">{canceling?.email}</p>
+        {scopedIssue && (
+          <p className="text-[13px] font-medium text-negative break-words" role="alert">
+            {scopedIssue.message}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy}
+            onClick={closeCancelModal}
+          >
+            돌아가기
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            disabled={busy}
+            onClick={cancelRequest}
+          >
+            {busy ? "취소 중…" : "요청 취소"}
+          </Button>
+        </div>
+      </Modal>
+    </div>
+  )
+}

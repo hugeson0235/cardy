@@ -58,6 +58,7 @@ export function useVerificationCheck({
   userId,
   emailVerified,
   verifying,
+  switchingRef,
   onVerified,
   onDeliveryUpdate,
   onIssue,
@@ -69,6 +70,8 @@ export function useVerificationCheck({
   const generationRef = useRef(0)
   const activeUserIdRef = useRef(userId)
   const mountedRef = useRef(true)
+  const fallbackSwitchingRef = useRef(false)
+  const activeSwitchingRef = switchingRef ?? fallbackSwitchingRef
 
   useEffect(() => {
     mountedRef.current = true
@@ -106,7 +109,7 @@ export function useVerificationCheck({
 
   const checkVerification = useCallback(
     async (manual = false) => {
-      if (emailVerified || verifying || !userId) return undefined
+      if (emailVerified || verifying || !userId || activeSwitchingRef.current) return undefined
       const gen = generationRef.current
       let entry = inFlightRef.current
 
@@ -125,7 +128,8 @@ export function useVerificationCheck({
             if (
               controller.signal.aborted ||
               generationRef.current !== gen ||
-              activeUserIdRef.current !== expectedUserId
+              activeUserIdRef.current !== expectedUserId ||
+              activeSwitchingRef.current
             ) {
               return { outcome: "aborted" }
             }
@@ -146,6 +150,7 @@ export function useVerificationCheck({
               controller.signal.aborted ||
               generationRef.current !== gen ||
               activeUserIdRef.current !== expectedUserId ||
+              activeSwitchingRef.current ||
               error?.name === "AbortError"
             ) {
               return { outcome: "aborted" }
@@ -166,7 +171,8 @@ export function useVerificationCheck({
         !manual ||
         !mountedRef.current ||
         generationRef.current !== gen ||
-        activeUserIdRef.current !== userId
+        activeUserIdRef.current !== userId ||
+        activeSwitchingRef.current
       ) {
         return result
       }
@@ -181,7 +187,17 @@ export function useVerificationCheck({
       setChecking(false)
       return result
     },
-    [emailVerified, verifying, userId, fetchAccount, onVerified, onDeliveryUpdate, onIssue, onNotice],
+    [
+      emailVerified,
+      verifying,
+      userId,
+      activeSwitchingRef,
+      fetchAccount,
+      onVerified,
+      onDeliveryUpdate,
+      onIssue,
+      onNotice,
+    ],
   )
 
   return { checking, checkVerification, cancelChecks }

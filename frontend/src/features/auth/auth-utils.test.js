@@ -1,6 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { authTarget, buildAuthContext, resolveAuthFallback } from "./auth-utils.js"
+import React from "react"
+import {
+  authTarget,
+  buildAuthContext,
+  resolveAuthFallback,
+  useVerificationCheck,
+} from "./auth-utils.js"
 
 const VALID_TOKEN = "a".repeat(43)
 const VALID_INVITE = "B1c2D3e4F5g6H7i8J9k0L1m2N3o4P5q6R7s8T9u0V1w"
@@ -95,4 +101,122 @@ test("resolveAuthFallback routes signed-in and signed-out visitors to the expect
     resolveAuthFallback({ user: null, next: "", topic: "", account: undefined, target }),
     `/login?invite=${VALID_INVITE}`,
   )
+})
+
+function mountVerificationHook(renderHook) {
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+  const states = []
+  const refs = []
+  const callbacks = []
+  const committedEffects = []
+  let stagedEffects = []
+  let hookIndex = 0
+  let currentProps = null
+  let latestResult = null
+  let mounted = true
+
+  function depsEqual(prev, next) {
+    return prev && next && prev.length === next.length && prev.every((v, i) => Object.is(v, next[i]))
+  }
+
+  const dispatcher = {
+    useState(initial) {
+      const idx = hookIndex++
+      if (!(idx in states)) states[idx] = typeof initial === "function" ? initial() : initial
+      const setState = (updater) => {
+        states[idx] = typeof updater === "function" ? updater(states[idx]) : updater
+      }
+      return [states[idx], setState]
+    },
+    useRef(initial) {
+      const idx = hookIndex++
+      if (!(idx in refs)) refs[idx] = { current: initial }
+      return refs[idx]
+    },
+    useCallback(fn, deps) {
+      const idx = hookIndex++
+      if (!callbacks[idx] || !depsEqual(callbacks[idx].deps, deps)) callbacks[idx] = { fn, deps }
+      return callbacks[idx].fn
+    },
+    useEffect(create, deps) {
+      const idx = hookIndex++
+      const prev = committedEffects[idx]
+      stagedEffects[idx] = { create, deps, cleanup: prev?.cleanup, pending: !prev || !depsEqual(prev.deps, deps) }
+    },
+  }
+
+  function render(props = currentProps) {
+    currentProps = props
+    const prev = internals.H
+    internals.H = dispatcher
+    try {
+      hookIndex = 0
+      stagedEffects = []
+      latestResult = renderHook(currentProps)
+    } finally {
+      internals.H = prev
+    }
+    for (let i = 0; i < stagedEffects.length; i += 1) {
+      committedEffects[i] = stagedEffects[i]
+      if (committedEffects[i]?.pending) {
+        committedEffects[i].pending = false
+        if (typeof committedEffects[i].cleanup === "function") committedEffects[i].cleanup()
+        committedEffects[i].cleanup = committedEffects[i].create()
+      }
+    }
+    return latestResult
+  }
+
+  return {
+    render,
+    unmount() {
+      mounted = false
+      for (const eff of committedEffects) {
+        if (typeof eff?.cleanup === "function") eff.cleanup()
+      }
+    },
+    isMounted: () => mounted,
+  }
+}
+
+test("useVerificationCheck blocks checks triggered while logout is pending via switchingRef", async () => {
+  const switchingRef = { current: false }
+  const verifiedAccounts = []
+  let fetchCount = 0
+
+  const hook = mountVerificationHook((props) => useVerificationCheck(props))
+  const api = hook.render({
+    userId: 9,
+    emailVerified: false,
+    verifying: false,
+    switchingRef,
+    onVerified: (account) => verifiedAccounts.push(account),
+    onDeliveryUpdate: () => {},
+    onIssue: () => {},
+    onNotice: () => {},
+    fetchAccount: async () => {
+      fetchCount += 1
+      return { user: { id: 9, email_verified: true } }
+    },
+  })
+
+  // Simulate synchronous logout start: mark switchingRef true and cancel in-flight checks.
+  switchingRef.current = true
+  api.cancelChecks()
+
+  // Simulate focus/visibility or manual check arriving while onLogout is still pending.
+  const focusResult = await api.checkVerification(false)
+  const manualResult = await api.checkVerification(true)
+
+  assert.equal(focusResult, undefined)
+  assert.equal(manualResult, undefined)
+  assert.equal(fetchCount, 0)
+  assert.deepEqual(verifiedAccounts, [])
+
+  // If logout failed and stayed on the same session, clearing switchingRef re-enables checks.
+  switchingRef.current = false
+  await api.checkVerification(false)
+  assert.equal(fetchCount, 1)
+  assert.deepEqual(verifiedAccounts, [{ id: 9, email_verified: true }])
+  hook.unmount()
 })

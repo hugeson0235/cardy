@@ -39,6 +39,8 @@ export function Verification({
   const verifyGenerationRef = useRef(0)
   const verifyAbortRef = useRef(null)
   const activeUserIdRef = useRef(user?.id)
+  const switchingRef = useRef(false)
+  const mountedRef = useRef(true)
   const editEmailId = useId()
 
   const next = verifyNext || "/ledger"
@@ -48,10 +50,18 @@ export function Verification({
   const retryAt = verification?.retry_at
   const remaining = retryAt && now !== null ? Math.max(0, retryAt - now) : 0
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   const { checking, checkVerification, cancelChecks } = useVerificationCheck({
     userId: user?.id,
     emailVerified: Boolean(user?.email_verified),
     verifying,
+    switchingRef,
     onVerified,
     onDeliveryUpdate: setLocalDelivery,
     onIssue: setIssue,
@@ -60,18 +70,20 @@ export function Verification({
 
   useEffect(() => {
     activeUserIdRef.current = user?.id
+    switchingRef.current = false
     return () => {
       verifyGenerationRef.current += 1
+      attempted.current = null
       if (verifyAbortRef.current) {
         verifyAbortRef.current.abort()
         verifyAbortRef.current = null
-        attempted.current = null
       }
     }
   }, [user?.id])
 
   const verifyLink = useCallback(async () => {
     if (!verificationToken || !user?.id) return
+    verifyGenerationRef.current += 1
     verifyAbortRef.current?.abort()
     const controller = new AbortController()
     verifyAbortRef.current = controller
@@ -117,8 +129,18 @@ export function Verification({
   }, [verificationToken, user?.id, onVerified])
 
   useEffect(() => {
-    const attemptKey = verificationToken && user?.id ? `${user.id}:${verificationToken}` : null
-    if (!attemptKey || attempted.current === attemptKey) return
+    if (!verificationToken || !user?.id) {
+      verifyGenerationRef.current += 1
+      if (verifyAbortRef.current) {
+        verifyAbortRef.current.abort()
+        verifyAbortRef.current = null
+      }
+      attempted.current = null
+      setVerifying(false)
+      return
+    }
+    const attemptKey = `${user.id}:${verificationToken}`
+    if (attempted.current === attemptKey) return
     attempted.current = attemptKey
     verifyLink()
   }, [verificationToken, user?.id, verifyLink])
@@ -142,9 +164,11 @@ export function Verification({
   }, [retryAt])
 
   useEffect(() => {
-    if (user?.email_verified || verifying) return undefined
+    if (user?.email_verified || verifying || switching) return undefined
     function recheck() {
-      if (document.visibilityState === "visible") checkVerification()
+      if (document.visibilityState === "visible" && !switchingRef.current) {
+        checkVerification()
+      }
     }
     window.addEventListener("focus", recheck)
     document.addEventListener("visibilitychange", recheck)
@@ -152,7 +176,7 @@ export function Verification({
       window.removeEventListener("focus", recheck)
       document.removeEventListener("visibilitychange", recheck)
     }
-  }, [user?.email_verified, verifying, checkVerification])
+  }, [user?.email_verified, verifying, switching, checkVerification])
 
   const context = { invitation, verificationToken, next }
   const invitationBody = TOKEN_PATTERN.test(invitation || "") ? { invite_token: invitation } : {}
@@ -209,19 +233,32 @@ export function Verification({
   }
 
   async function switchAccount() {
+    const logoutUserId = user?.id
+    let logoutFailed = false
+    switchingRef.current = true
     cancelChecks()
     verifyGenerationRef.current += 1
-    verifyAbortRef.current?.abort()
-    verifyAbortRef.current = null
+    if (verifyAbortRef.current) {
+      verifyAbortRef.current.abort()
+      verifyAbortRef.current = null
+      attempted.current = null
+    }
     setSwitching(true)
     setIssue("")
     setNotice("")
     try {
-      await onLogout(setIssue)
+      await onLogout((message) => {
+        logoutFailed = true
+        setIssue(message)
+      })
     } catch (error) {
+      logoutFailed = true
       setIssue(error.message)
     } finally {
-      setSwitching(false)
+      if (logoutFailed && mountedRef.current && activeUserIdRef.current === logoutUserId) {
+        switchingRef.current = false
+        setSwitching(false)
+      }
     }
   }
 

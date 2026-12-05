@@ -115,6 +115,85 @@ export function buildLedgerRequestParams({
 }
 
 /**
+ * Serialize an endpoint and query parameter map into a canonical API query path.
+ */
+export function buildQueryPath(endpoint, params) {
+  const query = new URLSearchParams(params).toString()
+  return query ? `${endpoint}?${query}` : endpoint
+}
+
+/**
+ * Derive all ledger query paths and the active table query key from normalized filter state.
+ */
+export function buildLedgerQueryPaths({
+  groupId = null,
+  group = Boolean(groupId),
+  endpoint = group ? `/dashboard/groups/${groupId}` : "/dashboard/personal",
+  filters,
+}) {
+  const {
+    view,
+    month,
+    personOrCard,
+    cardIds,
+    query,
+    searchMonths,
+    type,
+    amountMin,
+    amountMax,
+    sort,
+    scope = {},
+    offset = 0,
+    currency: selectedCurrency = "",
+  } = filters
+  const { day = "", from = "", to = "", ...category } = scope
+  const requestParams = buildLedgerRequestParams({
+    view,
+    month,
+    group,
+    personOrCard,
+    cardIds,
+    query,
+    searchMonths,
+    type,
+    amountMin,
+    amountMax,
+    sort,
+    category,
+    day,
+    from,
+    to,
+    offset,
+    selectedCurrency,
+  })
+  const {
+    calendarDay,
+    transactionPeriod,
+    pageFiltered,
+    monthOptions,
+    periodOptions,
+    transactionOptions,
+  } = requestParams
+  const basePath = buildQueryPath(endpoint, monthOptions)
+  const periodPath = buildQueryPath(endpoint, periodOptions)
+  const pagePath = buildQueryPath(endpoint, transactionOptions)
+  const narrowerMonthPath = buildQueryPath(endpoint, { ...monthOptions, currency: selectedCurrency })
+  const monthKey = selectedCurrency ? narrowerMonthPath : basePath
+  const periodKey = pageFiltered || offset ? pagePath : periodPath
+  const currentKey = view === "transactions" && (transactionPeriod || offset) ? periodKey : monthKey
+  const activeQueryKey = view === "calendar" && calendarDay ? periodKey : currentKey
+
+  return {
+    ...requestParams,
+    basePath,
+    periodPath,
+    pagePath,
+    narrowerMonthPath,
+    activeQueryKey,
+  }
+}
+
+/**
  * Return whether transaction detail cache should be retained across same-scope same-transaction refreshes.
  */
 export function shouldKeepDetailData({ active, transactionId }) {
@@ -167,47 +246,45 @@ export function resolveSortFocusAction({
   isLive,
   pendingSortFocus,
   view,
-  sort,
-  day = "",
-  month = "",
-  groupId = null,
-  query = "",
-  personOrCard = "",
-  cardIds = "",
-  selectedCurrency = "",
+  currentQueryKey = "",
+  activeQueryKey = currentQueryKey,
   readyData,
   hasError,
   transactionId,
 }) {
   if (!pendingSortFocus) return "idle"
-  const sameContext =
-    pendingSortFocus.view === view &&
-    (pendingSortFocus.day ?? "") === (day ?? "") &&
-    (pendingSortFocus.month ?? "") === (month ?? "") &&
-    (pendingSortFocus.groupId ?? null) === (groupId ?? null) &&
-    (pendingSortFocus.query ?? "") === (query ?? "") &&
-    (pendingSortFocus.personOrCard ?? "") === (personOrCard ?? "") &&
-    (pendingSortFocus.cardIds ?? "") === (cardIds ?? "") &&
-    (pendingSortFocus.selectedCurrency ?? "") === (selectedCurrency ?? "")
-  if (!sameContext || transactionId) return "clear"
-  if (sort !== pendingSortFocus.sort && sort !== pendingSortFocus.fromSort) return "clear"
-  if (!isLive || sort !== pendingSortFocus.sort) return "wait"
+  if (pendingSortFocus.view !== view || transactionId) return "clear"
+  const allowFromKey = !pendingSortFocus.enteredExpected && currentQueryKey === pendingSortFocus.fromQueryKey
+  if (currentQueryKey !== pendingSortFocus.expectedQueryKey && !allowFromKey) {
+    return "clear"
+  }
+  if (!isLive || currentQueryKey !== pendingSortFocus.expectedQueryKey) return "wait"
+  if (activeQueryKey !== pendingSortFocus.expectedQueryKey) return "wait"
   if (hasError) return "focus-fallback"
   if (!readyData) return "wait"
   return "focus"
 }
 
 /**
- * Return true only when activeElement is dropped/neutral or on a sort column button so restoring focus never steals focus.
+ * Return true only when activeElement is dropped/neutral or on the expected sort column button so restoring focus never steals focus.
  */
 export function canSafelyRestoreSortFocus(
   activeElement,
   workspaceElement,
+  expectedColumn = "",
   doc = typeof document === "undefined" ? null : document,
 ) {
   if (!activeElement) return true
   if (doc && (activeElement === doc.body || activeElement === doc.documentElement)) return true
   if (workspaceElement && activeElement === workspaceElement) return true
-  if (typeof activeElement.closest === "function" && activeElement.closest("[data-sort-column]")) return true
-  return false
+  const sortHeader = typeof activeElement.closest === "function" ? activeElement.closest("[data-sort-column]") : null
+  if (!sortHeader || !expectedColumn) return false
+  if (workspaceElement && typeof workspaceElement.contains === "function" && !workspaceElement.contains(sortHeader)) {
+    return false
+  }
+  const column =
+    typeof sortHeader.getAttribute === "function"
+      ? sortHeader.getAttribute("data-sort-column")
+      : sortHeader.dataset?.sortColumn
+  return column === expectedColumn
 }

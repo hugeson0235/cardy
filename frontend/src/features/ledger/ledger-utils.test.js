@@ -3,7 +3,9 @@ import test from "node:test"
 import {
   IMPACT_TOKEN_TTL_MS,
   IMPACT_TTL_SAFETY_BUFFER_MS,
+  buildLedgerQueryPaths,
   buildLedgerRequestParams,
+  buildQueryPath,
   canSafelyRestoreSortFocus,
   compareSignedDecimal,
   computeImpactExpiresAt,
@@ -155,95 +157,209 @@ test("computeImpactExpiresAt measures from request start minus safety buffer and
   )
 })
 
-test("resolveSortFocusAction tracks full query identity, falls back on error, and guards focus stealing", () => {
-  const baseContext = {
-    view: "calendar",
-    day: "2026-12-05",
+test("buildLedgerQueryPaths derives exact active query keys across calendar, range, offset, and filter inputs", () => {
+  const baseFilters = {
+    view: "transactions",
     month: "2026-12",
-    groupId: 3,
-    query: "",
     personOrCard: "",
     cardIds: "",
-    selectedCurrency: "",
+    query: "",
+    searchMonths: 1,
+    type: "",
+    currency: "",
+    offset: 75,
+    amountMin: "",
+    amountMax: "",
+    sort: "",
+    scope: { major_id: "", minor_id: "", from: "2026-12-01", to: "2026-12-05", category_state: "" },
   }
-  const pending = {
-    column: "amount",
-    fromSort: "",
-    sort: "amount_high",
-    ...baseContext,
-  }
+  const initial = buildLedgerQueryPaths({ groupId: 3, filters: baseFilters })
   assert.equal(
-    resolveSortFocusAction({ isLive: true, pendingSortFocus: null, ...baseContext, sort: "", readyData: {} }),
+    initial.activeQueryKey,
+    buildQueryPath("/dashboard/groups/3", initial.transactionOptions),
+  )
+  assert.match(initial.activeQueryKey, /offset=75/)
+  assert.match(initial.activeQueryKey, /from=2026-12-01/)
+
+  const sorted = buildLedgerQueryPaths({
+    groupId: 3,
+    filters: { ...baseFilters, sort: "amount_high", offset: 0 },
+  })
+  assert.equal(
+    sorted.activeQueryKey,
+    buildQueryPath("/dashboard/groups/3", sorted.periodOptions),
+  )
+  assert.match(sorted.activeQueryKey, /sort=amount_high/)
+  assert.doesNotMatch(sorted.activeQueryKey, /offset=/)
+
+  const calendarSelected = buildLedgerQueryPaths({
+    filters: {
+      ...baseFilters,
+      view: "calendar",
+      offset: 0,
+      sort: "oldest",
+      scope: { major_id: "", minor_id: "", day: "2026-12-05", category_state: "" },
+    },
+  })
+  assert.equal(
+    calendarSelected.activeQueryKey,
+    buildQueryPath("/dashboard/personal", calendarSelected.periodOptions),
+  )
+  assert.match(calendarSelected.activeQueryKey, /day=2026-12-05/)
+  assert.match(calendarSelected.activeQueryKey, /sort=oldest/)
+})
+
+test("resolveSortFocusAction binds full query identity, waits across route transition, falls back on error, and guards focus stealing", () => {
+  const baseFilters = {
+    view: "transactions",
+    month: "2026-12",
+    personOrCard: "",
+    cardIds: "",
+    query: "",
+    searchMonths: 1,
+    type: "",
+    currency: "",
+    offset: 0,
+    amountMin: "",
+    amountMax: "",
+    sort: "",
+    scope: {
+      major_id: "",
+      minor_id: "",
+      from: "2026-12-01",
+      to: "2026-12-05",
+      category_state: "",
+    },
+  }
+  const { activeQueryKey: fromQueryKey } = buildLedgerQueryPaths({ groupId: 3, filters: baseFilters })
+  const { activeQueryKey: expectedQueryKey } = buildLedgerQueryPaths({
+    groupId: 3,
+    filters: { ...baseFilters, sort: "oldest", offset: 0 },
+  })
+  const pending = {
+    column: "date",
+    fromQueryKey,
+    expectedQueryKey,
+    view: "transactions",
+  }
+
+  assert.equal(
+    resolveSortFocusAction({
+      isLive: true,
+      pendingSortFocus: null,
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
+      readyData: {},
+    }),
     "idle",
   )
+  // Pre-route transition window: currentQueryKey still equals fromQueryKey
   assert.equal(
-    resolveSortFocusAction({ isLive: true, pendingSortFocus: pending, ...baseContext, sort: "", readyData: {} }),
+    resolveSortFocusAction({
+      isLive: true,
+      pendingSortFocus: pending,
+      view: "transactions",
+      currentQueryKey: fromQueryKey,
+      readyData: {},
+    }),
+    "wait",
+  )
+  // Route updated to expectedQueryKey, query still loading or backgrounded or stale activeQueryKey
+  assert.equal(
+    resolveSortFocusAction({
+      isLive: true,
+      pendingSortFocus: pending,
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
+      readyData: null,
+    }),
     "wait",
   )
   assert.equal(
-    resolveSortFocusAction({ isLive: true, pendingSortFocus: pending, ...baseContext, sort: "amount_high", readyData: null }),
+    resolveSortFocusAction({
+      isLive: false,
+      pendingSortFocus: pending,
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
+      readyData: {},
+    }),
     "wait",
-  )
-  assert.equal(
-    resolveSortFocusAction({ isLive: false, pendingSortFocus: pending, ...baseContext, sort: "amount_high", readyData: {} }),
-    "wait",
-  )
-  assert.equal(
-    resolveSortFocusAction({ isLive: true, pendingSortFocus: pending, ...baseContext, sort: "amount_high", readyData: { total: 2 } }),
-    "focus",
   )
   assert.equal(
     resolveSortFocusAction({
       isLive: true,
       pendingSortFocus: pending,
-      ...baseContext,
-      sort: "amount_high",
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
+      activeQueryKey: fromQueryKey,
+      readyData: {},
+    }),
+    "wait",
+  )
+  // Matching expectedQueryKey settles cleanly
+  assert.equal(
+    resolveSortFocusAction({
+      isLive: true,
+      pendingSortFocus: pending,
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
+      readyData: { total: 2 },
+    }),
+    "focus",
+  )
+  // Matching expectedQueryKey errors -> focus-fallback
+  assert.equal(
+    resolveSortFocusAction({
+      isLive: true,
+      pendingSortFocus: pending,
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
       hasError: true,
       readyData: null,
     }),
     "focus-fallback",
   )
-  // Changing day, month, groupId, view, currency, or opening transaction cancels pending sort focus
+
+  // Changing date range (from/to), offset, or any filter/scope/view/transaction cancels pending sort focus
+  const variants = [
+    { ...baseFilters, sort: "oldest", scope: { ...baseFilters.scope, from: "2026-12-02", to: "2026-12-05" } },
+    { ...baseFilters, sort: "oldest", scope: { ...baseFilters.scope, from: "2026-12-01", to: "2026-12-06" } },
+    { ...baseFilters, sort: "oldest", offset: 75 },
+    { ...baseFilters, sort: "oldest", month: "2026-11" },
+    { ...baseFilters, sort: "oldest", amountMin: "1000" },
+    { ...baseFilters, sort: "oldest", amountMax: "50000" },
+    { ...baseFilters, sort: "oldest", query: "카페" },
+    { ...baseFilters, sort: "oldest", personOrCard: "9" },
+    { ...baseFilters, sort: "oldest", type: "canceled" },
+    { ...baseFilters, sort: "oldest", currency: "USD" },
+    { ...baseFilters, sort: "amount_high" },
+    { ...baseFilters, sort: "oldest", scope: { ...baseFilters.scope, major_id: "food" } },
+    { ...baseFilters, sort: "oldest", scope: { ...baseFilters.scope, day: "2026-12-05", from: "", to: "" } },
+  ]
+  for (const variant of variants) {
+    const { activeQueryKey: mutatedKey } = buildLedgerQueryPaths({ groupId: 3, filters: variant })
+    assert.equal(
+      resolveSortFocusAction({
+        isLive: true,
+        pendingSortFocus: pending,
+        view: "transactions",
+        currentQueryKey: mutatedKey,
+        readyData: {},
+      }),
+      "clear",
+    )
+  }
+
+  const { activeQueryKey: otherGroupKey } = buildLedgerQueryPaths({
+    groupId: 9,
+    filters: { ...baseFilters, sort: "oldest" },
+  })
   assert.equal(
     resolveSortFocusAction({
       isLive: true,
       pendingSortFocus: pending,
-      ...baseContext,
-      day: "2026-12-06",
-      sort: "amount_high",
-      readyData: {},
-    }),
-    "clear",
-  )
-  assert.equal(
-    resolveSortFocusAction({
-      isLive: true,
-      pendingSortFocus: pending,
-      ...baseContext,
-      month: "2026-11",
-      sort: "amount_high",
-      readyData: {},
-    }),
-    "clear",
-  )
-  assert.equal(
-    resolveSortFocusAction({
-      isLive: true,
-      pendingSortFocus: pending,
-      ...baseContext,
-      groupId: 9,
-      sort: "amount_high",
-      readyData: {},
-    }),
-    "clear",
-  )
-  assert.equal(
-    resolveSortFocusAction({
-      isLive: true,
-      pendingSortFocus: pending,
-      ...baseContext,
       view: "transactions",
-      sort: "amount_high",
+      currentQueryKey: otherGroupKey,
       readyData: {},
     }),
     "clear",
@@ -252,24 +368,67 @@ test("resolveSortFocusAction tracks full query identity, falls back on error, an
     resolveSortFocusAction({
       isLive: true,
       pendingSortFocus: pending,
-      ...baseContext,
-      sort: "amount_high",
+      view: "calendar",
+      currentQueryKey: expectedQueryKey,
+      readyData: {},
+    }),
+    "clear",
+  )
+  assert.equal(
+    resolveSortFocusAction({
+      isLive: true,
+      pendingSortFocus: pending,
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
       readyData: {},
       transactionId: 101,
+    }),
+    "clear",
+  )
+  // Returning to fromQueryKey after entering expectedQueryKey (e.g. Browser Back while loading) clears instead of sticking
+  assert.equal(
+    resolveSortFocusAction({
+      isLive: true,
+      pendingSortFocus: { ...pending, enteredExpected: true },
+      view: "transactions",
+      currentQueryKey: fromQueryKey,
+      readyData: {},
     }),
     "clear",
   )
 
   const body = { tagName: "BODY" }
   const docEl = { tagName: "HTML" }
-  const workspace = { tagName: "SECTION" }
-  const mockDoc = { body, documentElement: docEl }
-  const sortBtn = { closest: (sel) => (sel === "[data-sort-column]" ? sortBtn : null) }
+  const makeSortHeader = (col) => {
+    const el = {
+      getAttribute: (name) => (name === "data-sort-column" ? col : null),
+      closest: (sel) => (sel === "[data-sort-column]" ? el : null),
+    }
+    return el
+  }
+  const dateSortBtn = makeSortHeader("date")
+  const amountSortBtn = makeSortHeader("amount")
+  const dateSortLabel = {
+    closest: (sel) => (sel === "[data-sort-column]" ? dateSortBtn : null),
+  }
   const dayCell = { closest: () => null }
-  assert.equal(canSafelyRestoreSortFocus(null, workspace, mockDoc), true)
-  assert.equal(canSafelyRestoreSortFocus(body, workspace, mockDoc), true)
-  assert.equal(canSafelyRestoreSortFocus(docEl, workspace, mockDoc), true)
-  assert.equal(canSafelyRestoreSortFocus(workspace, workspace, mockDoc), true)
-  assert.equal(canSafelyRestoreSortFocus(sortBtn, workspace, mockDoc), true)
-  assert.equal(canSafelyRestoreSortFocus(dayCell, workspace, mockDoc), false)
+  const workspace = {
+    tagName: "SECTION",
+    contains: (node) => node === dateSortBtn || node === amountSortBtn,
+  }
+  const externalSortBtn = makeSortHeader("date")
+  const mockDoc = { body, documentElement: docEl }
+
+  assert.equal(canSafelyRestoreSortFocus(null, workspace, "date", mockDoc), true)
+  assert.equal(canSafelyRestoreSortFocus(body, workspace, "date", mockDoc), true)
+  assert.equal(canSafelyRestoreSortFocus(docEl, workspace, "date", mockDoc), true)
+  assert.equal(canSafelyRestoreSortFocus(workspace, workspace, "date", mockDoc), true)
+  assert.equal(canSafelyRestoreSortFocus(dateSortBtn, workspace, "date", mockDoc), true)
+  assert.equal(canSafelyRestoreSortFocus(dateSortLabel, workspace, "date", mockDoc), true)
+  // Moving focus to a DIFFERENT sort header must block focus restoration completely
+  assert.equal(canSafelyRestoreSortFocus(amountSortBtn, workspace, "date", mockDoc), false)
+  assert.equal(canSafelyRestoreSortFocus(dateSortBtn, workspace, "amount", mockDoc), false)
+  assert.equal(canSafelyRestoreSortFocus(dateSortBtn, workspace, "", mockDoc), false)
+  assert.equal(canSafelyRestoreSortFocus(externalSortBtn, workspace, "date", mockDoc), false)
+  assert.equal(canSafelyRestoreSortFocus(dayCell, workspace, "date", mockDoc), false)
 })

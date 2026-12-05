@@ -21,7 +21,7 @@ import { RecentTransactions } from "./RecentTransactions.jsx"
 import { TransactionInspector } from "./TransactionInspector.jsx"
 import { TransactionsTable } from "./TransactionsTable.jsx"
 import {
-  buildLedgerRequestParams,
+  buildLedgerQueryPaths,
   canSafelyRestoreSortFocus,
   hasMatchingDetail,
   resolveSortFocusAction,
@@ -49,11 +49,6 @@ function getVisibilitySnapshot() {
 
 function getVisibilityServerSnapshot() {
   return true
-}
-
-function buildQueryPath(endpoint, params) {
-  const query = new URLSearchParams(params).toString()
-  return query ? `${endpoint}?${query}` : endpoint
 }
 
 function FilterChip({ label, onClear }) {
@@ -189,49 +184,30 @@ export default function Dashboard({
     transactionPeriod,
     pageFiltered,
     expandedSearch,
-    monthOptions,
-    periodOptions,
     transactionOptions,
-  } = buildLedgerRequestParams({
-    view,
-    month,
-    group,
-    personOrCard,
-    cardIds,
-    query,
-    searchMonths,
-    type,
-    amountMin,
-    amountMax,
-    sort,
-    category,
-    day,
-    from,
-    to,
-    offset,
-    selectedCurrency,
-  })
+    basePath,
+    periodPath,
+    pagePath,
+    narrowerMonthPath,
+    activeQueryKey,
+  } = buildLedgerQueryPaths({ endpoint, group, filters })
 
-  const base = useApiQuery(buildQueryPath(endpoint, monthOptions), ledgerRevision, {
+  const base = useApiQuery(basePath, ledgerRevision, {
     enabled: isLive,
     keepData: false,
   })
-  const period = useApiQuery(buildQueryPath(endpoint, periodOptions), ledgerRevision, {
+  const period = useApiQuery(periodPath, ledgerRevision, {
     enabled: isLive && (transactionPeriod || (calendarDay && !pageFiltered)),
     keepData: false,
   })
-  const page = useApiQuery(buildQueryPath(endpoint, transactionOptions), ledgerRevision, {
+  const page = useApiQuery(pagePath, ledgerRevision, {
     enabled: isLive && (pageFiltered || (view === "transactions" && Boolean(offset))),
     keepData: false,
   })
-  const narrowerMonth = useApiQuery(
-    buildQueryPath(endpoint, { ...monthOptions, currency: selectedCurrency }),
-    ledgerRevision,
-    {
-      enabled: isLive && Boolean(selectedCurrency && (view !== "transactions" || (!transactionPeriod && !offset))),
-      keepData: false,
-    },
-  )
+  const narrowerMonth = useApiQuery(narrowerMonthPath, ledgerRevision, {
+    enabled: isLive && Boolean(selectedCurrency && (view !== "transactions" || (!transactionPeriod && !offset))),
+    keepData: false,
+  })
   const detailPath = transactionId ? `${endpoint}/transactions/${transactionId}` : ""
   const detail = useApiQuery(detailPath, `${ledgerRevision}.${detailEpoch}`, {
     enabled: isLive && Boolean(transactionId),
@@ -252,6 +228,7 @@ export default function Dashboard({
   const currentState = view === "transactions" && (transactionPeriod || offset) ? periodState : monthState
   const currentData = currentState.data
   const calendarDetail = calendarDay ? periodState.data : null
+  const activeQuery = view === "calendar" && calendarDay ? periodState : currentState
   const activeDetail = hasMatchingDetail({ detail, detailPath, transactionId }) ? detail.data.transaction : null
   const reviewing = !group && view === "transactions" && Boolean(scope.needs_review || scope.review_only)
   const queueQuery = new URLSearchParams({ ...transactionOptions, offset: 0 }).toString()
@@ -341,37 +318,49 @@ export default function Dashboard({
     setFocusToday("")
   }, [isLive, focusToday, view, currentData])
 
+  const sortReadyData =
+    view === "calendar"
+      ? currentData && !activeQuery.loading
+        ? calendarDetail
+        : null
+      : !activeQuery.loading
+        ? currentData
+        : null
+  const sortHasError = Boolean(view === "calendar" ? periodState.error || currentState.error : currentState.error)
+
   useEffect(() => {
-    const readyData = view === "calendar" ? calendarDetail : currentData
-    const hasError = Boolean(view === "calendar" ? periodState.error || currentState.error : currentState.error)
     const action = resolveSortFocusAction({
       isLive,
       pendingSortFocus,
       view,
-      sort,
-      day,
-      month,
-      groupId: groupId ?? null,
-      query,
-      personOrCard,
-      cardIds,
-      selectedCurrency,
-      readyData,
-      hasError,
+      currentQueryKey: activeQueryKey,
+      activeQueryKey: activeQuery.key,
+      readyData: sortReadyData,
+      hasError: sortHasError,
       transactionId,
     })
     if (action === "clear") {
       setPendingSortFocus(null)
       return undefined
     }
+    if (action === "wait") {
+      if (
+        pendingSortFocus &&
+        activeQueryKey === pendingSortFocus.expectedQueryKey &&
+        !pendingSortFocus.enteredExpected
+      ) {
+        setPendingSortFocus((prev) => (prev ? { ...prev, enteredExpected: true } : null))
+      }
+      return undefined
+    }
     if (action !== "focus" && action !== "focus-fallback") return undefined
-    if (!canSafelyRestoreSortFocus(document.activeElement, workspaceRef.current)) {
+    const column = pendingSortFocus.column
+    if (!canSafelyRestoreSortFocus(document.activeElement, workspaceRef.current, column)) {
       setPendingSortFocus(null)
       return undefined
     }
-    const column = pendingSortFocus.column
     const frame = requestAnimationFrame(() => {
-      if (!workspaceRef.current || !canSafelyRestoreSortFocus(document.activeElement, workspaceRef.current)) {
+      if (!workspaceRef.current || !canSafelyRestoreSortFocus(document.activeElement, workspaceRef.current, column)) {
         setPendingSortFocus(null)
         return
       }
@@ -385,7 +374,10 @@ export default function Dashboard({
         workspaceRef.current.querySelector(view === "calendar" ? "[data-day-result]" : "[data-transaction-result]") ??
         workspaceRef.current.querySelector("[data-result-heading]") ??
         workspaceRef.current
-      ;(sortButton ?? fallback).focus({ preventScroll: true })
+      const target = sortButton ?? fallback
+      if (document.activeElement !== target) {
+        target.focus({ preventScroll: true })
+      }
       setPendingSortFocus(null)
     })
     return () => cancelAnimationFrame(frame)
@@ -393,18 +385,10 @@ export default function Dashboard({
     isLive,
     pendingSortFocus,
     view,
-    sort,
-    day,
-    month,
-    groupId,
-    query,
-    personOrCard,
-    cardIds,
-    selectedCurrency,
-    calendarDetail,
-    currentData,
-    periodState.error,
-    currentState.error,
+    activeQueryKey,
+    activeQuery.key,
+    sortReadyData,
+    sortHasError,
     transactionId,
   ])
 
@@ -576,18 +560,16 @@ export default function Dashboard({
   const changeCurrency = (nextCurrency) => change({ currency: nextCurrency, offset: 0 })
   const handleSort = (nextSort, column) => {
     if (column) {
+      const { activeQueryKey: expectedQueryKey } = buildLedgerQueryPaths({
+        endpoint,
+        group,
+        filters: { ...filters, sort: nextSort, offset: 0 },
+      })
       setPendingSortFocus({
         column,
-        fromSort: sort,
-        sort: nextSort,
+        fromQueryKey: activeQueryKey,
+        expectedQueryKey,
         view,
-        day,
-        month,
-        groupId: groupId ?? null,
-        query,
-        personOrCard,
-        cardIds,
-        selectedCurrency,
       })
     }
     change({ sort: nextSort, offset: 0 })

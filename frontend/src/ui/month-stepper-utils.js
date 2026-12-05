@@ -1,6 +1,7 @@
-import { clampMonth, currentMonth } from "../core/client.js"
+import { clampMonth } from "../core/client.js"
 
 const MONTH_PATTERN = /^(\d{1,4})-(\d{1,2})$/
+const DEFAULT_MONTH = { year: 2026, monthNumber: 1 }
 
 function clampYear(year) {
   const parsed = Math.trunc(Number(year))
@@ -8,20 +9,22 @@ function clampYear(year) {
   return Math.min(9999, Math.max(1, parsed))
 }
 
-/**
- * Parse a `YYYY-MM` string into `{ year, monthNumber }`, falling back to KST currentMonth.
- */
-export function parseMonth(month) {
+function parseExactMonth(month) {
   const match = typeof month === "string" ? MONTH_PATTERN.exec(month.trim()) : null
-  if (match) {
-    const year = Number(match[1])
-    const monthNumber = Number(match[2])
-    if (year >= 1 && year <= 9999 && monthNumber >= 1 && monthNumber <= 12) {
-      return { year, monthNumber }
-    }
+  if (!match) return null
+  const year = Number(match[1])
+  const monthNumber = Number(match[2])
+  if (year >= 1 && year <= 9999 && monthNumber >= 1 && monthNumber <= 12) {
+    return { year, monthNumber }
   }
-  const [fallbackYear, fallbackMonth] = currentMonth().split("-").map(Number)
-  return { year: fallbackYear, monthNumber: fallbackMonth }
+  return null
+}
+
+/**
+ * Pure deterministic parser from `YYYY-MM` to `{ year, monthNumber }` with an explicit fallback.
+ */
+export function parseMonth(month, fallbackMonth = "2026-01") {
+  return parseExactMonth(month) ?? parseExactMonth(fallbackMonth) ?? { ...DEFAULT_MONTH }
 }
 
 /**

@@ -1,5 +1,4 @@
 import { cva } from "class-variance-authority"
-import { Slot } from "radix-ui"
 import { cn } from "./cn.js"
 
 export const buttonVariants = cva(
@@ -27,19 +26,19 @@ export const buttonVariants = cva(
 )
 
 /**
- * Swiss button primitive supporting semantic variants, icon sizing, and Radix Slot composition.
+ * Swiss button primitive supporting semantic variants and icon sizing.
  */
 export function Button({
   variant = "secondary",
   size = "md",
-  asChild = false,
+  type = "button",
   className,
   ...props
 }) {
-  const Comp = asChild ? Slot.Root : "button"
   const isLink = variant === "link"
   return (
-    <Comp
+    <button
+      type={type}
       data-slot="button"
       data-variant={variant}
       data-size={size}

@@ -4,19 +4,16 @@ const brandSizes = {
   sm: {
     box: "h-6 w-6 rounded-[6px]",
     icon: 14,
-    text: "text-[15px]",
     gap: "gap-2",
   },
   default: {
     box: "h-7 w-7 rounded-[7px]",
     icon: 16,
-    text: "text-[17px]",
     gap: "gap-2.5",
   },
   lg: {
     box: "h-8 w-8 rounded-[8px]",
     icon: 18,
-    text: "text-[19px]",
     gap: "gap-2.5",
   },
 }
@@ -51,8 +48,7 @@ export function Brand({ light = false, size = "default", className }) {
       </span>
       <strong
         className={cn(
-          "font-bold tracking-[-0.03em] leading-none",
-          scale.text,
+          "text-[17px] leading-none font-bold tracking-[-0.03em]",
           light ? "text-white" : "text-ink",
         )}
       >

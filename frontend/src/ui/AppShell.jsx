@@ -255,7 +255,7 @@ export function AppShell({
             to={ledgerDestination}
             navigate={navigate}
             aria-label="CardNote 홈"
-            className="inline-flex items-center rounded-[var(--radius-control)] py-1"
+            className="inline-flex min-h-[44px] items-center rounded-[var(--radius-control)] py-1"
           >
             <Brand size="sm" />
           </InternalLink>

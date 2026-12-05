@@ -1,10 +1,42 @@
+import { useEffect, useLayoutEffect, useRef } from "react"
 import { X } from "lucide-react"
 import { Dialog } from "radix-ui"
 import { cn } from "./cn.js"
 
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
+
 function guardBusyDismiss(busy, event) {
   if (busy) {
     event.preventDefault()
+  }
+}
+
+function useDialogFocusReturn(open, onCloseAutoFocus) {
+  const triggerRef = useRef(null)
+  const wasOpenRef = useRef(false)
+
+  useIsomorphicLayoutEffect(() => {
+    const wasOpen = wasOpenRef.current
+    wasOpenRef.current = open
+    if (!wasOpen && open && typeof document !== "undefined") {
+      const active = document.activeElement
+      triggerRef.current =
+        active && active !== document.body && typeof active.focus === "function" ? active : null
+    }
+  }, [open])
+
+  return (event) => {
+    if (onCloseAutoFocus) {
+      onCloseAutoFocus(event)
+      triggerRef.current = null
+      return
+    }
+    const target = triggerRef.current
+    triggerRef.current = null
+    if (!event.defaultPrevented && target && target.isConnected) {
+      event.preventDefault()
+      target.focus()
+    }
   }
 }
 
@@ -21,6 +53,7 @@ export function Modal({
   className,
   children,
 }) {
+  const handleCloseAutoFocus = useDialogFocusReturn(open, onCloseAutoFocus)
   const handleOpenChange = (nextOpen) => {
     if (busy && !nextOpen) return
     onOpenChange?.(nextOpen)
@@ -31,8 +64,8 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/35 backdrop-blur-[1px] transition-opacity duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)]" />
         <Dialog.Content
-          aria-describedby={description ? undefined : undefined}
-          onCloseAutoFocus={onCloseAutoFocus}
+          {...(description ? {} : { "aria-describedby": undefined })}
+          onCloseAutoFocus={handleCloseAutoFocus}
           onEscapeKeyDown={(event) => guardBusyDismiss(busy, event)}
           onPointerDownOutside={(event) => guardBusyDismiss(busy, event)}
           onInteractOutside={(event) => guardBusyDismiss(busy, event)}
@@ -85,6 +118,7 @@ export function Drawer({
   className,
   children,
 }) {
+  const handleCloseAutoFocus = useDialogFocusReturn(open, onCloseAutoFocus)
   const handleOpenChange = (nextOpen) => {
     if (busy && !nextOpen) return
     onOpenChange?.(nextOpen)
@@ -95,8 +129,8 @@ export function Drawer({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/30 backdrop-blur-[1px] transition-opacity duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]" />
         <Dialog.Content
-          aria-describedby={description ? undefined : undefined}
-          onCloseAutoFocus={onCloseAutoFocus}
+          {...(description ? {} : { "aria-describedby": undefined })}
+          onCloseAutoFocus={handleCloseAutoFocus}
           onEscapeKeyDown={(event) => guardBusyDismiss(busy, event)}
           onPointerDownOutside={(event) => guardBusyDismiss(busy, event)}
           onInteractOutside={(event) => guardBusyDismiss(busy, event)}

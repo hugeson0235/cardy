@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { currentMonth } from "../core/client.js"
 import {
   canStepYear,
   formatMonth,
@@ -14,10 +13,21 @@ test("parseMonth parses valid YYYY-MM strings and boundary values", () => {
   assert.deepEqual(parseMonth("9999-12"), { year: 9999, monthNumber: 12 })
 })
 
-test("parseMonth falls back safely to currentMonth on malformed or out-of-range inputs", () => {
-  const [expectedYear, expectedMonth] = currentMonth().split("-").map(Number)
-  for (const invalid of ["", null, undefined, "invalid", "2026-00", "2026-13", "0000-01", "10000-01"]) {
-    assert.deepEqual(parseMonth(invalid), { year: expectedYear, monthNumber: expectedMonth })
+test("parseMonth is pure and deterministic without reading the wall clock", () => {
+  const RealDate = globalThis.Date
+  globalThis.Date = class BrokenDate {
+    constructor() {
+      throw new Error("parseMonth must not read wall clock")
+    }
+  }
+  try {
+    for (const invalid of ["", null, undefined, "invalid", "2026-00", "2026-13", "0000-01", "10000-01"]) {
+      assert.deepEqual(parseMonth(invalid), { year: 2026, monthNumber: 1 })
+    }
+    assert.deepEqual(parseMonth("invalid", "2025-07"), { year: 2025, monthNumber: 7 })
+    assert.deepEqual(parseMonth("invalid", "also-bad"), { year: 2026, monthNumber: 1 })
+  } finally {
+    globalThis.Date = RealDate
   }
 })
 

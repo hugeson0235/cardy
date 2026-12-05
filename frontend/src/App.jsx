@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import {
+  createGroupsCoordinator,
+  createSessionCoordinator,
   deriveAppRouteState,
   isSameSessionScope,
   resolveAuthUpdateKind,
@@ -80,154 +82,24 @@ export default function Application() {
   )
 
   const surfaceFocusedRef = useRef("")
+  const lastFocusedMainRef = useRef(null)
   const workAreaRef = useRef(null)
-  const groupRequestRef = useRef(null)
-  const groupFetchGenRef = useRef(0)
-  const userRequestRef = useRef(null)
-  const userRequestGenRef = useRef(0)
-  const signingOutRef = useRef(false)
   const sessionRef = useRef({ user: undefined, generation: 0 })
   const mountedRef = useRef(true)
+  const visibleRef = useRef(visible)
+  const sessionCoordinatorRef = useRef(null)
+  const groupsCoordinatorRef = useRef(null)
 
   const { user, generation: renderedGeneration } = sessionState
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      userRequestGenRef.current += 1
-      groupFetchGenRef.current += 1
-      userRequestRef.current?.abort()
-      groupRequestRef.current?.abort()
-      userRequestRef.current = null
-      groupRequestRef.current = null
-    }
-  }, [])
+  const userId = user?.id
+  const historyScope = user?.history_scope
+  const verified = user?.email_verified !== false
+  const scopeStateRef = useRef({ userId, verified, historyScope })
 
   const notify = useCallback((message) => {
     if (typeof message === "string") setNotice({ message })
     else if (message?.message) setNotice(message)
   }, [])
-
-  const applyUser = useCallback((next) => {
-    const prevUser = sessionRef.current.user
-    const previousId = prevUser?.id
-    const identityChanged = !isSameSessionScope(prevUser, next)
-    const nextGeneration = identityChanged
-      ? sessionRef.current.generation + 1
-      : sessionRef.current.generation
-
-    sessionRef.current = { user: next, generation: nextGeneration }
-
-    if (identityChanged) {
-      groupFetchGenRef.current += 1
-      groupRequestRef.current?.abort()
-      groupRequestRef.current = null
-      setGroups([])
-      setVerifyDelivery(null)
-      setNotice(null)
-      setLedgerDestination("/ledger")
-      surfaceFocusedRef.current = ""
-    }
-
-    if (previousId || next !== undefined) {
-      const nextRoute = safeCurrentRoute(next?.history_scope, {
-        reset: previousId != null && identityChanged,
-      })
-      setRoute((current) =>
-        current.path === nextRoute.path && current.search === nextRoute.search ? current : nextRoute,
-      )
-    }
-
-    setSessionState({ user: next, generation: nextGeneration })
-  }, [])
-
-  const loadUser = useCallback(
-    (blocking = true) => {
-      if (signingOutRef.current || (typeof document !== "undefined" && document.hidden)) return
-      userRequestRef.current?.abort()
-      const controller = new AbortController()
-      userRequestRef.current = controller
-      const reqGen = (userRequestGenRef.current += 1)
-      if (blocking) setIssue("")
-
-      request("/auth/me", { signal: controller.signal })
-        .then((data) => {
-          if (
-            controller.signal.aborted ||
-            !mountedRef.current ||
-            userRequestGenRef.current !== reqGen ||
-            signingOutRef.current
-          ) {
-            return
-          }
-          if (userRequestRef.current === controller) {
-            userRequestRef.current = null
-          }
-          setIssue("")
-          applyUser(data?.user ?? null)
-        })
-        .catch((error) => {
-          if (
-            controller.signal.aborted ||
-            !mountedRef.current ||
-            userRequestGenRef.current !== reqGen ||
-            signingOutRef.current ||
-            error?.name === "AbortError"
-          ) {
-            return
-          }
-          if (userRequestRef.current === controller) {
-            userRequestRef.current = null
-          }
-          if (blocking) setIssue(error.message)
-        })
-    },
-    [applyUser],
-  )
-
-  useEffect(() => {
-    if (!visible || signingOutRef.current) return undefined
-    loadUser(sessionRef.current.user === undefined)
-    return () => {
-      userRequestGenRef.current += 1
-      userRequestRef.current?.abort()
-      userRequestRef.current = null
-    }
-  }, [visible, loadUser])
-
-  useEffect(() => {
-    const verifyVisibleSession = () => {
-      if (!document.hidden && !signingOutRef.current) {
-        loadUser(sessionRef.current.user === undefined)
-      }
-    }
-    const restoreSession = (event) => {
-      if (event.persisted) verifyVisibleSession()
-    }
-    const otherTabChanged = (event) => {
-      if (event.key !== accountUpdateKey() || !event.newValue) return
-      if (event.newValue.startsWith("session:")) {
-        userRequestGenRef.current += 1
-        userRequestRef.current?.abort()
-        userRequestRef.current = null
-        applyUser(undefined)
-        if (!document.hidden && !signingOutRef.current) loadUser(true)
-      } else if (event.newValue.startsWith("profile:")) {
-        if (!document.hidden && !signingOutRef.current) {
-          loadUser(sessionRef.current.user === undefined)
-        }
-      }
-    }
-    window.addEventListener("focus", verifyVisibleSession)
-    window.addEventListener("pageshow", restoreSession)
-    window.addEventListener("storage", otherTabChanged)
-    return () => {
-      window.removeEventListener("focus", verifyVisibleSession)
-      window.removeEventListener("pageshow", restoreSession)
-      window.removeEventListener("storage", otherTabChanged)
-    }
-  }, [applyUser, loadUser])
 
   const navigate = useCallback((target, { replace = false, scroll = true } = {}) => {
     const url = new URL(location.href)
@@ -249,6 +121,142 @@ export default function Application() {
     if (scroll) window.scrollTo(0, 0)
   }, [])
 
+  const isLiveVisible = useCallback(() => {
+    if (typeof document !== "undefined" && document.hidden) return false
+    return visibleRef.current
+  }, [])
+
+  const getGroupsCoordinator = useCallback(() => {
+    if (!groupsCoordinatorRef.current) {
+      groupsCoordinatorRef.current = createGroupsCoordinator({
+        requestFn: request,
+        isVisible: isLiveVisible,
+        isMounted: () => mountedRef.current,
+        isSigningOut: () => Boolean(sessionCoordinatorRef.current?.getState().signingOut),
+        getSession: () => sessionRef.current,
+        setGroups,
+      })
+    }
+    return groupsCoordinatorRef.current
+  }, [isLiveVisible])
+
+  const applyUser = useCallback(
+    (next) => {
+      const prevUser = sessionRef.current.user
+      const previousId = prevUser?.id
+      const identityChanged = !isSameSessionScope(prevUser, next)
+      const nextGeneration = identityChanged
+        ? sessionRef.current.generation + 1
+        : sessionRef.current.generation
+
+      sessionRef.current = { user: next, generation: nextGeneration }
+
+      if (identityChanged) {
+        getGroupsCoordinator().reset()
+        setVerifyDelivery(null)
+        setNotice(null)
+        setLedgerDestination("/ledger")
+        surfaceFocusedRef.current = ""
+        lastFocusedMainRef.current = null
+      }
+
+      if (previousId || next !== undefined) {
+        const nextRoute = safeCurrentRoute(next?.history_scope, {
+          reset: previousId != null && identityChanged,
+        })
+        setRoute((current) =>
+          current.path === nextRoute.path && current.search === nextRoute.search ? current : nextRoute,
+        )
+      }
+
+      setSessionState({ user: next, generation: nextGeneration })
+    },
+    [getGroupsCoordinator],
+  )
+
+  const getSessionCoordinator = useCallback(() => {
+    if (!sessionCoordinatorRef.current) {
+      sessionCoordinatorRef.current = createSessionCoordinator({
+        requestFn: request,
+        isVisible: isLiveVisible,
+        getSession: () => sessionRef.current,
+        applyUser,
+        setIssue,
+        setSigningOut,
+        announceUpdate: announceAccountUpdate,
+        navigate,
+        notify,
+        onLogoutStart: () => getGroupsCoordinator().reset(),
+      })
+    }
+    return sessionCoordinatorRef.current
+  }, [applyUser, getGroupsCoordinator, isLiveVisible, navigate, notify])
+
+  useEffect(() => {
+    scopeStateRef.current = { userId, verified, historyScope }
+  }, [userId, verified, historyScope])
+
+  useEffect(() => {
+    mountedRef.current = true
+    const sessionCoordinator = getSessionCoordinator()
+    const groupsCoordinator = getGroupsCoordinator()
+    sessionCoordinator.resetMount()
+    return () => {
+      mountedRef.current = false
+      sessionCoordinator.dispose()
+      groupsCoordinator.abort()
+    }
+  }, [getGroupsCoordinator, getSessionCoordinator])
+
+  useEffect(() => {
+    visibleRef.current = visible
+    const sessionCoordinator = getSessionCoordinator()
+    const groupsCoordinator = getGroupsCoordinator()
+    if (!visible) {
+      groupsCoordinator.abort({ markPendingIfActive: true })
+    }
+    sessionCoordinator.handleVisibilityChange()
+    return () => {
+      sessionCoordinator.abortUserRequest()
+    }
+  }, [visible, getGroupsCoordinator, getSessionCoordinator])
+
+  useEffect(() => {
+    const sessionCoordinator = getSessionCoordinator()
+    const groupsCoordinator = getGroupsCoordinator()
+
+    const onVisibilityChange = () => {
+      visibleRef.current = typeof document === "undefined" ? true : !document.hidden
+      if (!visibleRef.current) {
+        sessionCoordinator.handleVisibilityChange()
+        groupsCoordinator.handleVisibilityChange(scopeStateRef.current)
+      }
+    }
+    const verifyVisibleSession = () => {
+      if (isLiveVisible()) {
+        sessionCoordinator.handleFocusOrPageshow()
+      }
+    }
+    const restoreSession = (event) => {
+      if (event.persisted) verifyVisibleSession()
+    }
+    const otherTabChanged = (event) => {
+      if (event.key !== accountUpdateKey() || !event.newValue) return
+      sessionCoordinator.handleStorageValue(event.newValue)
+    }
+
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    window.addEventListener("focus", verifyVisibleSession)
+    window.addEventListener("pageshow", restoreSession)
+    window.addEventListener("storage", otherTabChanged)
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+      window.removeEventListener("focus", verifyVisibleSession)
+      window.removeEventListener("pageshow", restoreSession)
+      window.removeEventListener("storage", otherTabChanged)
+    }
+  }, [getGroupsCoordinator, getSessionCoordinator, isLiveVisible])
+
   const back = useCallback(
     (fallback = "/ledger") => {
       if (history.state?.cardnotePrevious) history.back()
@@ -267,53 +275,21 @@ export default function Application() {
     }
   }, [])
 
-  const userId = user?.id
-  const historyScope = user?.history_scope
-  const verified = user?.email_verified !== false
-
-  const refreshGroups = useCallback(() => {
-    if (!userId || !verified || !visible || signingOutRef.current) return undefined
-    groupRequestRef.current?.abort()
-    const controller = new AbortController()
-    groupRequestRef.current = controller
-    const reqGen = (groupFetchGenRef.current += 1)
-    const expectedSessionGen = sessionRef.current.generation
-    const expectedScope = `${userId}:${historyScope || ""}`
-
-    request("/groups", { signal: controller.signal })
-      .then((result) => {
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          signingOutRef.current ||
-          groupFetchGenRef.current !== reqGen ||
-          sessionRef.current.generation !== expectedSessionGen ||
-          `${sessionRef.current.user?.id || ""}:${sessionRef.current.user?.history_scope || ""}` !== expectedScope
-        ) {
-          return
-        }
-        if (groupRequestRef.current === controller) {
-          groupRequestRef.current = null
-        }
-        setGroups(result?.groups ?? [])
-      })
-      .catch(() => {})
-
-    return () => {
-      if (groupRequestRef.current === controller) {
-        groupRequestRef.current = null
-      }
-      controller.abort()
-    }
-  }, [userId, verified, historyScope, visible])
-
   useEffect(() => {
-    return refreshGroups()
-  }, [refreshGroups, route.path])
+    const groupsCoordinator = getGroupsCoordinator()
+    if (!userId || !verified || !visible) {
+      groupsCoordinator.abort({ markPendingIfActive: !visible && Boolean(userId && verified) })
+      return undefined
+    }
+    groupsCoordinator.refresh({ userId, verified, historyScope })
+    return () => {
+      groupsCoordinator.abort()
+    }
+  }, [userId, verified, historyScope, visible, route.path, getGroupsCoordinator])
 
   const handleGroupChanged = useCallback(() => {
-    refreshGroups()
-  }, [refreshGroups])
+    getGroupsCoordinator().refresh(scopeStateRef.current)
+  }, [getGroupsCoordinator])
 
   useEffect(() => {
     if (historyScope && carriesAccountHistory(route.path) && history.state?.cardnoteOwner !== historyScope) {
@@ -330,56 +306,26 @@ export default function Application() {
     return () => clearTimeout(timer)
   }, [notice])
 
-  const clearSession = useCallback(() => {
-    userRequestGenRef.current += 1
-    userRequestRef.current?.abort()
-    userRequestRef.current = null
-    groupFetchGenRef.current += 1
-    groupRequestRef.current?.abort()
-    groupRequestRef.current = null
-    applyUser(null)
-    announceAccountUpdate("session")
-  }, [applyUser])
+  const loadUser = useCallback(
+    (blocking = true) => getSessionCoordinator().loadUser(blocking),
+    [getSessionCoordinator],
+  )
+
+  const clearSession = useCallback(
+    () => getSessionCoordinator().clearSession(),
+    [getSessionCoordinator],
+  )
 
   const logout = useCallback(
-    async ({ stay = false, reportError = notify } = {}) => {
-      if (signingOutRef.current) return
-      signingOutRef.current = true
-      setSigningOut(true)
-      userRequestGenRef.current += 1
-      userRequestRef.current?.abort()
-      userRequestRef.current = null
-      groupFetchGenRef.current += 1
-      groupRequestRef.current?.abort()
-      groupRequestRef.current = null
-      setGroups([])
-
-      try {
-        await request("/auth/logout", { method: "POST" })
-        if (!mountedRef.current) return
-        signingOutRef.current = false
-        clearSession()
-        if (!stay) navigate("/ledger", { replace: true })
-      } catch (error) {
-        if (!mountedRef.current) return
-        signingOutRef.current = false
-        reportError?.(error.message)
-      } finally {
-        signingOutRef.current = false
-        if (mountedRef.current) setSigningOut(false)
-      }
-    },
-    [clearSession, navigate, notify],
+    (options) => getSessionCoordinator().logout(options),
+    [getSessionCoordinator],
   )
 
   const onAuth = useCallback(
     (result, delivery) => {
       const value = result.user ?? result
       const kind = resolveAuthUpdateKind(sessionRef.current.user, value)
-      userRequestGenRef.current += 1
-      userRequestRef.current?.abort()
-      userRequestRef.current = null
-      applyUser(value)
+      getSessionCoordinator().beginExternalAuth(value)
       announceAccountUpdate(kind)
       setVerifyDelivery(delivery ?? result.verification ?? null)
 
@@ -393,7 +339,7 @@ export default function Application() {
         navigate(liveState.verifyNext, { replace: true })
       }
     },
-    [applyUser, navigate],
+    [getSessionCoordinator, navigate],
   )
 
   const onSessionAccountChange = useCallback(
@@ -431,6 +377,15 @@ export default function Application() {
     emailToken,
   } = routeState
 
+  const shellMounted = Boolean(
+    !issue &&
+      user !== undefined &&
+      user?.id &&
+      !accountSurface &&
+      !verificationToken &&
+      verified,
+  )
+
   useEffect(() => {
     document.title = documentTitle
   }, [documentTitle])
@@ -442,10 +397,17 @@ export default function Application() {
   }, [authLanding, navigate, userId, verified, verificationToken, verifyNext])
 
   useEffect(() => {
-    if (!userId || !verified) return
+    if (!shellMounted) {
+      surfaceFocusedRef.current = ""
+      lastFocusedMainRef.current = null
+      return
+    }
+    const currentMain = workAreaRef.current
     if (
-      !workAreaRef.current ||
       !shouldFocusWorkArea({
+        shellMounted,
+        currentMain,
+        lastFocusedMain: lastFocusedMainRef.current,
         previousFocusedPath: surfaceFocusedRef.current,
         path,
         transactionId,
@@ -454,8 +416,9 @@ export default function Application() {
       return
     }
     surfaceFocusedRef.current = path
-    workAreaRef.current.focus({ preventScroll: true })
-  }, [path, transactionId, userId, verified])
+    lastFocusedMainRef.current = currentMain
+    currentMain.focus({ preventScroll: true })
+  }, [shellMounted, path, transactionId])
 
   if (issue) {
     return (

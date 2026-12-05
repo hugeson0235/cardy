@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react"
 import { Popover } from "radix-ui"
-import { currentMonth, monthLabel, shiftMonth } from "../core/client.js"
+import { monthLabel, shiftMonth } from "../core/client.js"
 import { cn } from "./cn.js"
 import { canStepYear, formatMonth, monthGrid, parseMonth } from "./month-stepper-utils.js"
 
@@ -9,8 +9,7 @@ import { canStepYear, formatMonth, monthGrid, parseMonth } from "./month-stepper
  * Cross-browser month stepper pairing prev/next controls with a Radix Popover year/month grid.
  */
 export function MonthStepper({ month, onChange, className }) {
-  const [fallbackMonth] = useState(() => currentMonth())
-  const parsed = parseMonth(month, fallbackMonth)
+  const parsed = parseMonth(month)
   const normalized = formatMonth(parsed.year, parsed.monthNumber)
   const [open, setOpen] = useState(false)
   const [displayYear, setDisplayYear] = useState(parsed.year)

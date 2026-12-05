@@ -40,6 +40,7 @@ export function ShareReviewRows({
       {draft && (
         <SegmentedControl
           label="검토할 거래"
+          layout="grid"
           value={view}
           options={SHARE_REVIEW_VIEWS.map((item) => ({
             id: item.id,

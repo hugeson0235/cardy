@@ -38,6 +38,30 @@ export function buildAuthContext({ path = "/login", search = "", invitation, ver
 }
 
 /**
+ * Validate verification token syntax before issuing `/auth/verify-email`.
+ */
+export function resolveVerificationTokenState(verificationToken) {
+  const hasToken = Boolean(verificationToken)
+  const isValid = !hasToken || TOKEN_PATTERN.test(verificationToken)
+  return {
+    hasToken,
+    isValid,
+    initialIssue: isValid
+      ? ""
+      : "인증 링크를 다시 확인해 주세요. 올바르지 않거나 만료된 링크예요.",
+  }
+}
+
+/**
+ * Synchronously focus the help confirmation panel once a support reference arrives.
+ */
+export function focusHelpConfirmation({ reference, element }) {
+  if (!reference || !element || typeof element.focus !== "function") return false
+  element.focus({ preventScroll: true })
+  return true
+}
+
+/**
  * Resolve the "돌아가기" fallback destination from legal/help pages based on session and query context.
  */
 export function resolveAuthFallback({ user, next, topic, account, target = (to) => to } = {}) {

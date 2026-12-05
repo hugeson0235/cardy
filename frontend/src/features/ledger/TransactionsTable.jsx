@@ -109,15 +109,22 @@ export function TransactionsTable({
   const dateAriaSort = sort === "" ? "descending" : sort === "oldest" ? "ascending" : "none"
   const amountAriaSort = sort === "amount_high" ? "descending" : sort === "amount_low" ? "ascending" : "none"
 
-  const renderDesktopRow = (row) => {
+  const renderDesktopRow = (row, groupLabel = "") => {
     const ownerName = row.owner_display_name || row.owner_name
     const selected = selectedTransactionId === row.id
     const kindLine = `${typeLabels[row.kind] ?? "카드 결제"}${row.status !== "approved" ? ` · ${typeLabels[row.status]}` : ""}`
-    const dateCell = groupedByDate
-      ? row.occurred_at
-        ? row.occurred_at.slice(0, 5)
-        : dateLabel(row.occurred_on, { month: "numeric", day: "numeric" })
-      : dateLabel(row.occurred_on, { weekday: "short" })
+    const dateCell = groupedByDate ? (
+      row.occurred_at ? (
+        <>
+          {groupLabel && <span className="sr-only">{groupLabel} </span>}
+          {row.occurred_at.slice(0, 5)}
+        </>
+      ) : (
+        dateLabel(row.occurred_on, { month: "numeric", day: "numeric" })
+      )
+    ) : (
+      dateLabel(row.occurred_on, { weekday: "short" })
+    )
 
     return (
       <tr
@@ -291,25 +298,28 @@ export function TransactionsTable({
             </tr>
           </thead>
           {groupedByDate ? (
-            dateGroups.map(({ date, rows }) => (
-              <tbody key={`${date}-${rows[0].id}`} className="divide-y divide-border">
-                <tr className="bg-surface-footer">
-                  <th
-                    colSpan={5}
-                    scope="colgroup"
-                    className={cn(
-                      dense ? "px-2.5 py-2" : "px-4 py-2",
-                      "text-left text-[13px] font-semibold text-ink-secondary",
-                    )}
-                  >
-                    {dateLabel(date, { weekday: "short" })}
-                  </th>
-                </tr>
-                {rows.map(renderDesktopRow)}
-              </tbody>
-            ))
+            dateGroups.map(({ date, rows }) => {
+              const groupLabel = dateLabel(date, { weekday: "short" })
+              return (
+                <tbody key={`${date}-${rows[0].id}`} className="divide-y divide-border">
+                  <tr className="bg-surface-footer">
+                    <th
+                      colSpan={5}
+                      scope="rowgroup"
+                      className={cn(
+                        dense ? "px-2.5 py-2" : "px-4 py-2",
+                        "text-left text-[13px] font-semibold text-ink-secondary",
+                      )}
+                    >
+                      {groupLabel}
+                    </th>
+                  </tr>
+                  {rows.map((row) => renderDesktopRow(row, groupLabel))}
+                </tbody>
+              )
+            })
           ) : (
-            <tbody className="divide-y divide-border">{data.transactions.map(renderDesktopRow)}</tbody>
+            <tbody className="divide-y divide-border">{data.transactions.map((row) => renderDesktopRow(row))}</tbody>
           )}
         </table>
       </div>

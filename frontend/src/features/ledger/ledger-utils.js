@@ -195,9 +195,135 @@ export function buildLedgerQueryPaths({
 
 /**
  * Return whether transaction detail cache should be retained across same-scope same-transaction refreshes.
+ * Group ledgers clear immediately whenever inactive or hidden; personal ledgers retain dirty edits across temporary hides.
  */
-export function shouldKeepDetailData({ active, transactionId }) {
-  return Boolean(active && transactionId)
+export function shouldKeepDetailData({
+  active,
+  visible = true,
+  groupId = null,
+  group = Boolean(groupId),
+  transactionId,
+}) {
+  if (!active || !transactionId) return false
+  return group ? Boolean(visible) : true
+}
+
+/**
+ * Build deduplicated currency summary entries from current totals, prior totals, and category changes,
+ * preserving primary current-period currency order without duplicates.
+ */
+export function buildAvailableCurrencyTotals(data) {
+  const byCurrency = new Map()
+  const primaryTotals = data?.totals ?? data?.currency_totals ?? []
+  const previousTotals = data?.previous_totals ?? data?.previous_currency_totals ?? []
+
+  for (const row of primaryTotals) {
+    if (row?.currency && !byCurrency.has(row.currency)) {
+      byCurrency.set(row.currency, row)
+    }
+  }
+  for (const row of previousTotals) {
+    if (row?.currency && !byCurrency.has(row.currency)) {
+      byCurrency.set(row.currency, {
+        currency: row.currency,
+        net_minor: 0,
+        estimated_count: 0,
+        count: 0,
+      })
+    }
+  }
+  for (const entry of data?.category_changes ?? []) {
+    if (entry?.currency && !byCurrency.has(entry.currency)) {
+      byCurrency.set(entry.currency, {
+        currency: entry.currency,
+        net_minor: 0,
+        estimated_count: 0,
+        count: 0,
+      })
+    }
+  }
+  return [...byCurrency.values()]
+}
+
+/**
+ * Reconcile a completed private-notes save without overwriting newer draft edits if values diverged.
+ */
+export function reconcilePrivateNotesSave({
+  savedNote,
+  savedTags,
+  currentNote,
+  currentTags,
+  serverPrivate,
+}) {
+  const nextServer = serverPrivate ?? { note: "", tags: [] }
+  const serverNote = nextServer.note ?? ""
+  const serverTagsText = (nextServer.tags ?? []).join(", ")
+  return {
+    metadata: nextServer,
+    note: currentNote === savedNote ? serverNote : currentNote,
+    tags: currentTags === savedTags ? serverTagsText : currentTags,
+  }
+}
+
+/**
+ * Manage AbortController lifecycle and monotonic scope/generation guards for ledger async writes and fetches.
+ */
+export function createScopedAsyncRunner(initialScope = "") {
+  let mounted = true
+  let scope = initialScope
+  let generation = 0
+  const activeControllers = new Set()
+
+  function abortAll() {
+    generation += 1
+    for (const controller of activeControllers) {
+      controller.abort()
+    }
+    activeControllers.clear()
+  }
+
+  return {
+    resetMount() {
+      mounted = true
+    },
+    setScope(nextScope) {
+      if (scope === nextScope) return
+      scope = nextScope
+      abortAll()
+    },
+    dispose() {
+      mounted = false
+      abortAll()
+    },
+    isCurrentScope(expectedScope = scope) {
+      return mounted && scope === expectedScope
+    },
+    start() {
+      const controller = new AbortController()
+      activeControllers.add(controller)
+      const reqGen = generation
+      const reqScope = scope
+      return {
+        signal: controller.signal,
+        isCurrent() {
+          return mounted && generation === reqGen && scope === reqScope
+        },
+        isStale() {
+          return controller.signal.aborted || !mounted || generation !== reqGen || scope !== reqScope
+        },
+        abort() {
+          activeControllers.delete(controller)
+          controller.abort()
+        },
+        finish() {
+          activeControllers.delete(controller)
+        },
+      }
+    },
+    getActiveCount() {
+      return activeControllers.size
+    },
+  }
 }
 
 /**

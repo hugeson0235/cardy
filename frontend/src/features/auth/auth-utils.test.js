@@ -4,7 +4,9 @@ import React from "react"
 import {
   authTarget,
   buildAuthContext,
+  focusHelpConfirmation,
   resolveAuthFallback,
+  resolveVerificationTokenState,
   useVerificationCheck,
 } from "./auth-utils.js"
 
@@ -219,4 +221,34 @@ test("useVerificationCheck blocks checks triggered while logout is pending via s
   assert.equal(fetchCount, 1)
   assert.deepEqual(verifiedAccounts, [{ id: 9, email_verified: true }])
   hook.unmount()
+})
+
+test("resolveVerificationTokenState rejects malformed verification tokens without API requests", () => {
+  assert.deepEqual(resolveVerificationTokenState(undefined), {
+    hasToken: false,
+    isValid: true,
+    initialIssue: "",
+  })
+  assert.deepEqual(resolveVerificationTokenState(VALID_TOKEN), {
+    hasToken: true,
+    isValid: true,
+    initialIssue: "",
+  })
+  const bad = resolveVerificationTokenState("bad")
+  assert.equal(bad.hasToken, true)
+  assert.equal(bad.isValid, false)
+  assert.ok(bad.initialIssue.length > 0)
+})
+
+test("focusHelpConfirmation synchronously focuses confirmation element when reference arrives", () => {
+  const focusCalls = []
+  const el = {
+    focus(opts) {
+      focusCalls.push(opts)
+    },
+  }
+  assert.equal(focusHelpConfirmation({ reference: "", element: el }), false)
+  assert.equal(focusHelpConfirmation({ reference: "SUP-123", element: null }), false)
+  assert.equal(focusHelpConfirmation({ reference: "SUP-123", element: el }), true)
+  assert.deepEqual(focusCalls, [{ preventScroll: true }])
 })

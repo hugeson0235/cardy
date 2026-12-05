@@ -30,7 +30,9 @@ import { TransactionInspector } from "./TransactionInspector.jsx"
 import { TransactionsTable } from "./TransactionsTable.jsx"
 import {
   applySortFocusStep,
+  buildAvailableCurrencyTotals,
   buildLedgerQueryPaths,
+  createScopedAsyncRunner,
   hasMatchingDetail,
   shouldKeepDetailData,
 } from "./ledger-utils.js"
@@ -133,12 +135,36 @@ export default function Dashboard({
   const [focusResult, setFocusResult] = useState("")
   const [pendingSortFocus, setPendingSortFocus] = useState(null)
 
+  const scopeKey = `${user?.id ?? ""}:${groupId ?? ""}`
+  const [actionRunner] = useState(() => createScopedAsyncRunner(scopeKey))
   const workspaceRef = useRef(null)
   const searchInputRef = useRef(null)
   const filtersButtonRef = useRef(null)
   const openingRowRef = useRef(null)
   const prevTransactionIdRef = useRef(null)
   const ledgerRevision = `${revision}.${epoch}`
+
+  useEffect(() => {
+    actionRunner.resetMount()
+    return () => actionRunner.dispose()
+  }, [actionRunner])
+
+  useEffect(() => {
+    actionRunner.setScope(scopeKey)
+    setSyncing(false)
+    setSyncIssue("")
+    setRetrying(false)
+    setBatch(null)
+    setBatchBusy(false)
+  }, [actionRunner, scopeKey])
+
+  useEffect(() => {
+    if (!active) {
+      setFiltersOpen(false)
+      setComparison(null)
+      setBatch(null)
+    }
+  }, [active])
 
   useEffect(() => {
     const actual = currentMonth()
@@ -203,24 +229,24 @@ export default function Dashboard({
 
   const base = useApiQuery(basePath, ledgerRevision, {
     enabled: isLive,
-    keepData: false,
+    keepData: isLive,
   })
   const period = useApiQuery(periodPath, ledgerRevision, {
     enabled: isLive && (transactionPeriod || (calendarDay && !pageFiltered)),
-    keepData: false,
+    keepData: isLive,
   })
   const page = useApiQuery(pagePath, ledgerRevision, {
     enabled: isLive && (pageFiltered || (view === "transactions" && Boolean(offset))),
-    keepData: false,
+    keepData: isLive,
   })
   const narrowerMonth = useApiQuery(narrowerMonthPath, ledgerRevision, {
     enabled: isLive && Boolean(selectedCurrency && (view !== "transactions" || (!transactionPeriod && !offset))),
-    keepData: false,
+    keepData: isLive,
   })
   const detailPath = transactionId ? `${endpoint}/transactions/${transactionId}` : ""
   const detail = useApiQuery(detailPath, `${ledgerRevision}.${detailEpoch}`, {
     enabled: isLive && Boolean(transactionId),
-    keepData: shouldKeepDetailData({ active, transactionId }),
+    keepData: shouldKeepDetailData({ active, visible, groupId, transactionId }),
   })
   const cardsQuery = useApiQuery(!group ? "/cards" : "", `${revision}.${cardRequest}`, {
     enabled: isLive && !group,
@@ -228,7 +254,7 @@ export default function Dashboard({
   })
   const categoriesQuery = useApiQuery("/categories", revision, {
     enabled: isLive,
-    keepData: false,
+    keepData: Boolean(active && !group),
   })
 
   const retryDetail = useCallback(() => setDetailEpoch((value) => value + 1), [])
@@ -265,16 +291,17 @@ export default function Dashboard({
       return undefined
     }
     if (reviewSession?.query === queueQuery) return undefined
-    const controller = new AbortController()
-    request(`${endpoint}/review?${queueQuery}`, { signal: controller.signal })
+    const task = actionRunner.start()
+    request(`${endpoint}/review?${queueQuery}`, { signal: task.signal })
       .then(({ ids }) => {
-        if (!controller.signal.aborted) setReviewSession({ query: queueQuery, ids })
+        if (!task.isStale()) setReviewSession({ query: queueQuery, ids })
       })
       .catch((error) => {
-        if (!controller.signal.aborted) notify(error.message)
+        if (!task.isStale() && error?.name !== "AbortError") notify(error.message)
       })
-    return () => controller.abort()
-  }, [isLive, active, reviewing, Boolean(transactionId), queueQuery, endpoint])
+      .finally(() => task.finish())
+    return () => task.abort()
+  }, [actionRunner, isLive, active, reviewing, Boolean(transactionId), queueQuery, endpoint])
 
   useEffect(() => {
     const prevTx = prevTransactionIdRef.current
@@ -379,11 +406,12 @@ export default function Dashboard({
   }, [isLive, group, currentData?.invalid_member, personOrCard])
 
   const currencyScope = transactionPeriod ? period.data : base.data
+  const availableCurrencies = buildAvailableCurrencyTotals(base.data)
   const currentCurrencies = (currencyScope?.totals ?? []).map((row) => row.currency)
   const currencyList = [
     ...new Set([
       ...currentCurrencies,
-      ...(view === "stats" ? currencyScope?.previous_totals ?? [] : []).map((row) => row.currency),
+      ...(view === "stats" ? availableCurrencies.map((row) => row.currency) : []),
       ...(selectedCurrency ? [selectedCurrency] : []),
     ]),
   ]
@@ -415,11 +443,15 @@ export default function Dashboard({
   }, [isLive, hasPending, group, Boolean(transactionId)])
 
   async function refresh() {
+    if (syncing) return
+    const task = actionRunner.start()
+    const cardRevisionKey = `${revision}.${cardRequest}`
     setSyncing(true)
     setSyncIssue("")
     try {
-      const result = await request("/cards/refresh", { method: "POST" })
-      setRefreshedCards({ key: `${revision}.${cardRequest}`, data: result })
+      const result = await request("/cards/refresh", { method: "POST", signal: task.signal })
+      if (task.isStale()) return
+      setRefreshedCards({ key: cardRevisionKey, data: result })
       setEpoch((value) => value + 1)
       const failedIssuers = result.refresh_issues?.map((issue) => issue.issuer_name || issue.issuer) ?? []
       if (failedIssuers.length) {
@@ -430,38 +462,64 @@ export default function Dashboard({
         notify("카드 거래를 갱신했어요.")
       }
     } catch (issue) {
-      setSyncIssue(issue.message)
+      if (!task.isStale() && issue?.name !== "AbortError") {
+        setSyncIssue(issue.message)
+      }
     } finally {
-      setSyncing(false)
+      task.finish()
+      if (task.isCurrent()) {
+        setSyncing(false)
+      }
     }
   }
 
   async function retryClassification(all = false) {
+    if (retrying) return
+    const task = actionRunner.start()
     setRetrying(true)
     try {
       const path = all ? "/categories/retry" : `${endpoint}/categories/retry?${new URLSearchParams(transactionOptions)}`
-      const { queued: count } = await request(path, { method: "POST" })
+      const { queued: count } = await request(path, { method: "POST", signal: task.signal })
+      if (task.isStale()) return
       notify(count ? `${count}건을 다시 분류합니다.` : "다시 처리할 거래가 없어요.")
       setEpoch((value) => value + 1)
     } catch (issue) {
-      notify(issue.message)
+      if (!task.isStale() && issue?.name !== "AbortError") {
+        notify(issue.message)
+      }
     } finally {
-      setRetrying(false)
+      task.finish()
+      if (task.isCurrent()) {
+        setRetrying(false)
+      }
     }
   }
 
   async function confirmBatch() {
+    if (batchBusy || !batch) return
+    const submittedBatch = batch
+    const task = actionRunner.start()
     setBatchBusy(true)
     try {
-      const { confirmed } = await request(`${endpoint}/review`, { method: "POST", body: { proposals: batch } })
-      const skipped = batch.length - confirmed
+      const { confirmed } = await request(`${endpoint}/review`, {
+        method: "POST",
+        body: { proposals: submittedBatch },
+        signal: task.signal,
+      })
+      if (task.isStale()) return
+      const skipped = submittedBatch.length - confirmed
       notify(`${confirmed}건을 확인했어요.${skipped ? ` 변경된 제안 ${skipped}건은 검토 목록에 남겼어요.` : ""}`)
       setBatch(null)
       setEpoch((value) => value + 1)
     } catch (issue) {
-      notify(issue.message)
+      if (!task.isStale() && issue?.name !== "AbortError") {
+        notify(issue.message)
+      }
     } finally {
-      setBatchBusy(false)
+      task.finish()
+      if (task.isCurrent()) {
+        setBatchBusy(false)
+      }
     }
   }
 
@@ -496,6 +554,7 @@ export default function Dashboard({
     id ? navigate(routeTarget(`${ledgerPath}/transactions/${id}`, routeSearch), { replace: true, scroll: false }) : closeTransaction()
 
   function finishCategory(message) {
+    if (!actionRunner.isCurrentScope(scopeKey)) return
     if (openingRowRef.current && !nextReview) openingRowRef.current.afterRevision = true
     setEpoch((value) => value + 1)
     notify(message)
@@ -861,6 +920,7 @@ export default function Dashboard({
                 <BalanceSheet
                   data={currentData}
                   currency={currency}
+                  availableCurrencies={availableCurrencies}
                   group={group}
                   onDrill={showTransactions}
                   onCurrency={changeCurrency}
@@ -926,6 +986,7 @@ export default function Dashboard({
             <CalendarSplitView
               data={currentData}
               currency={currency}
+              availableCurrencies={base.data?.totals}
               onCurrency={changeCurrency}
               onDay={selectDay}
               selected={day}
@@ -1013,11 +1074,13 @@ export default function Dashboard({
       )}
 
       <FilterDialog
-        open={filtersOpen}
+        open={filtersOpen && active}
         onOpenChange={setFiltersOpen}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          filtersButtonRef.current?.focus()
+          if (active && filtersButtonRef.current?.isConnected) {
+            filtersButtonRef.current.focus()
+          }
         }}
         data={base.data}
         filters={filters}
@@ -1033,6 +1096,7 @@ export default function Dashboard({
       />
 
       <ComparisonModal
+        open={Boolean(comparison) && active}
         comparison={comparison}
         data={currentData}
         taxonomy={taxonomy}
@@ -1052,7 +1116,7 @@ export default function Dashboard({
       />
 
       <Modal
-        open={Boolean(batch)}
+        open={Boolean(batch) && active}
         busy={batchBusy}
         onOpenChange={(open) => {
           if (!open && !batchBusy) setBatch(null)
@@ -1070,10 +1134,10 @@ export default function Dashboard({
         </div>
       </Modal>
 
-      {transactionId ? (
+      {transactionId && active ? (
         activeDetail ? (
           <TransactionInspector
-            key={transactionId}
+            key={`${scopeKey}:${transactionId}`}
             row={activeDetail}
             taxonomy={taxonomy}
             editable={activeDetail.owner_id === user?.id}
@@ -1085,7 +1149,9 @@ export default function Dashboard({
             onSkip={currentReviewIndex < 0 ? undefined : () => moveReview(nextReview)}
             onSaved={() => finishCategory("카테고리를 저장했어요.")}
             onReviewed={() => finishCategory("거래 분류를 확인했어요.")}
-            onPrivateSaved={() => setEpoch((value) => value + 1)}
+            onPrivateSaved={() => {
+              if (actionRunner.isCurrentScope(scopeKey)) setEpoch((value) => value + 1)
+            }}
             onRefresh={retryDetail}
             refreshError={detail.error}
           />

@@ -301,7 +301,7 @@ export function SpendingTrendSvg({ data, currency, onDrill }) {
                     y={tick.y}
                     textAnchor="end"
                     dominantBaseline="central"
-                    fill="#64748B"
+                    fill="#526074"
                     fontSize={13}
                     style={{ fontVariantNumeric: "tabular-nums" }}
                   >
@@ -316,7 +316,7 @@ export function SpendingTrendSvg({ data, currency, onDrill }) {
                   x={tick.x}
                   y={height - 8}
                   textAnchor={tick.anchor}
-                  fill={tick.active ? "#0F3D5E" : "#64748B"}
+                  fill={tick.active ? "#0F3D5E" : "#526074"}
                   fontSize={13}
                   fontWeight={tick.active ? 600 : 400}
                   style={{ fontVariantNumeric: "tabular-nums" }}

@@ -508,3 +508,118 @@ test("useApiQuery clears cached target data on A -> B -> A rapid route round tri
 
   hook.unmount()
 })
+
+test("group detail clears immediately on visible:true->false and stays data:null,loading:true on visible:false->true until fresh authorized response", async (t) => {
+  const originalFetch = globalThis.fetch
+  const pending = []
+  globalThis.fetch = (_url, init) => {
+    const req = deferred()
+    pending.push({ req, signal: init?.signal })
+    return req.promise
+  }
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const hook = mountHook(({ path, revision, enabled, keepData }) =>
+    useApiQuery(path, revision, { enabled, keepData }),
+  )
+
+  // 1. Live group detail loads merchant & amount
+  hook.render({ path: "/dashboard/groups/5/transactions/99", revision: "0.0", enabled: true, keepData: true })
+  pending[0].req.resolve(jsonResponse({ transaction: { id: 99, merchant: "비밀가맹점", net_minor: 50000 } }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const loaded = hook.rerenderIfNeeded()
+  assert.equal(loaded.data?.transaction?.merchant, "비밀가맹점")
+  assert.equal(loaded.loading, false)
+
+  // 2. Hide tab (visible: true -> false): enabled=false, keepData=false immediately clears data=null
+  const hidden = hook.renderSyncOnly({
+    path: "/dashboard/groups/5/transactions/99",
+    revision: "0.0",
+    enabled: false,
+    keepData: false,
+  })
+  assert.equal(hidden.data, null)
+  assert.equal(hidden.loading, false)
+  hook.flushEffects()
+
+  // 3. Resume tab (visible: false -> true): first render AND post-effect pending render expose data:null, loading:true
+  const resumedSync = hook.renderSyncOnly({
+    path: "/dashboard/groups/5/transactions/99",
+    revision: "0.0",
+    enabled: true,
+    keepData: true,
+  })
+  assert.equal(resumedSync.data, null)
+  assert.equal(resumedSync.loading, true)
+  hook.flushEffects()
+  assert.equal(pending.length, 2)
+
+  const stillWaiting = hook.render({
+    path: "/dashboard/groups/5/transactions/99",
+    revision: "0.0",
+    enabled: true,
+    keepData: true,
+  })
+  assert.equal(stillWaiting.data, null)
+  assert.equal(stillWaiting.loading, true)
+
+  // 4. Fresh authorized response arrives -> renders updated detail
+  pending[1].req.resolve(jsonResponse({ transaction: { id: 99, merchant: "비밀가맹점-최신", net_minor: 50000 } }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const fresh = hook.rerenderIfNeeded()
+  assert.equal(fresh.data?.transaction?.merchant, "비밀가맹점-최신")
+  assert.equal(fresh.loading, false)
+
+  hook.unmount()
+})
+
+test("live 15s dashboard polling retains data across revision increments while clearing immediately on hide", async (t) => {
+  const originalFetch = globalThis.fetch
+  const pending = []
+  globalThis.fetch = (_url, init) => {
+    const req = deferred()
+    pending.push({ req, signal: init?.signal })
+    return req.promise
+  }
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const hook = mountHook(({ path, revision, enabled, keepData }) =>
+    useApiQuery(path, revision, { enabled, keepData }),
+  )
+
+  hook.render({ path: "/dashboard/groups/5?month=2026-12", revision: "0.0", enabled: true, keepData: true })
+  pending[0].req.resolve(jsonResponse({ total: 12, transactions: [{ id: 1 }] }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(hook.rerenderIfNeeded().data?.total, 12)
+
+  // Routine 15s poll increments revision while isLive stays true -> data stays mounted while loading
+  const polling = hook.render({
+    path: "/dashboard/groups/5?month=2026-12",
+    revision: "0.1",
+    enabled: true,
+    keepData: true,
+  })
+  assert.deepEqual(polling.data, { total: 12, transactions: [{ id: 1 }] })
+  assert.equal(polling.loading, true)
+  assert.equal(pending.length, 2)
+
+  pending[1].req.resolve(jsonResponse({ total: 13, transactions: [{ id: 2 }] }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(hook.rerenderIfNeeded().data?.total, 13)
+
+  // Switching tab or hiding document sets enabled=false, keepData=false -> immediately wipes stale rows
+  const hidden = hook.render({
+    path: "/dashboard/groups/5?month=2026-12",
+    revision: "0.1",
+    enabled: false,
+    keepData: false,
+  })
+  assert.equal(hidden.data, null)
+  assert.equal(hidden.loading, false)
+
+  hook.unmount()
+})

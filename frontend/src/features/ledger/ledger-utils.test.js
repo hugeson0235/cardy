@@ -5,17 +5,20 @@ import {
   IMPACT_TOKEN_TTL_MS,
   IMPACT_TTL_SAFETY_BUFFER_MS,
   applySortFocusStep,
+  buildAvailableCurrencyTotals,
   buildLedgerQueryPaths,
   buildLedgerRequestParams,
   buildQueryPath,
   canSafelyRestoreSortFocus,
   compareSignedDecimal,
   computeImpactExpiresAt,
+  createScopedAsyncRunner,
   hasMatchingDetail,
   isImpactTokenValid,
   isValidDecimalAmount,
   isVisibleSortControl,
   parseScaledDecimal,
+  reconcilePrivateNotesSave,
   resolveOutOfRangeOffset,
   resolveSortFocusAction,
   restoreSortFocus,
@@ -94,11 +97,16 @@ test("resolveOutOfRangeOffset recovers to 0 when total is 0 and offset is positi
   assert.equal(resolveOutOfRangeOffset(10, 75, 75), 0)
 })
 
-test("shouldKeepDetailData and hasMatchingDetail enforce scope/ID match and clear on revocation or route switch", () => {
-  assert.equal(shouldKeepDetailData({ active: true, transactionId: 101 }), true)
-  assert.equal(shouldKeepDetailData({ active: false, transactionId: 101 }), false)
-  assert.equal(shouldKeepDetailData({ active: true, transactionId: 0 }), false)
-  assert.equal(shouldKeepDetailData({ active: true, transactionId: null }), false)
+test("shouldKeepDetailData and hasMatchingDetail enforce scope/ID/visibility match and preserve personal edits across temporary hides", () => {
+  assert.equal(shouldKeepDetailData({ active: true, visible: true, transactionId: 101 }), true)
+  assert.equal(shouldKeepDetailData({ active: true, visible: false, transactionId: 101 }), true)
+  assert.equal(shouldKeepDetailData({ active: true, visible: false, groupId: null, transactionId: 101 }), true)
+  assert.equal(shouldKeepDetailData({ active: false, visible: true, transactionId: 101 }), false)
+  assert.equal(shouldKeepDetailData({ active: true, visible: true, groupId: 7, transactionId: 101 }), true)
+  assert.equal(shouldKeepDetailData({ active: true, visible: false, groupId: 7, transactionId: 101 }), false)
+  assert.equal(shouldKeepDetailData({ active: false, visible: true, groupId: 7, transactionId: 101 }), false)
+  assert.equal(shouldKeepDetailData({ active: true, visible: true, groupId: 7, transactionId: 0 }), false)
+  assert.equal(shouldKeepDetailData({ active: true, visible: true, groupId: 7, transactionId: null }), false)
 
   const detailPath = "/dashboard/groups/7/transactions/101"
   assert.equal(
@@ -921,4 +929,87 @@ test("synchronous layout-effect sort settlement clears before subsequent date-ra
   } finally {
     globalThis.requestAnimationFrame = originalRaf
   }
+})
+
+test("buildAvailableCurrencyTotals unions current totals, previous totals, and category_changes without duplicates", () => {
+  const merged = buildAvailableCurrencyTotals({
+    totals: [
+      { currency: "KRW", net_minor: 500000, estimated_count: 0, count: 4 },
+      { currency: "JPY", net_minor: 1200, estimated_count: 0, count: 1 },
+    ],
+    previous_totals: [
+      { currency: "KRW", net_minor: 320000, estimated_count: 0, count: 3 },
+      { currency: "USD", net_minor: 4500, estimated_count: 0, count: 1 },
+    ],
+    category_changes: [
+      { major_id: "food", currency: "USD", current_minor: 0, previous_minor: 4500, delta_minor: -4500 },
+      { major_id: "travel", currency: "EUR", current_minor: 0, previous_minor: 2000, delta_minor: -2000 },
+    ],
+  })
+  assert.deepEqual(
+    merged.map((entry) => [entry.currency, entry.net_minor]),
+    [
+      ["KRW", 500000],
+      ["JPY", 1200],
+      ["USD", 0],
+      ["EUR", 0],
+    ],
+  )
+  assert.deepEqual(buildAvailableCurrencyTotals(null), [])
+})
+
+test("reconcilePrivateNotesSave updates metadata while preserving newer diverged draft edits", () => {
+  const untouched = reconcilePrivateNotesSave({
+    savedNote: "커피",
+    savedTags: "식비, 카페",
+    currentNote: "커피",
+    currentTags: "식비, 카페",
+    serverPrivate: { note: "커피", tags: ["식비", "카페"] },
+  })
+  assert.deepEqual(untouched, {
+    metadata: { note: "커피", tags: ["식비", "카페"] },
+    note: "커피",
+    tags: "식비, 카페",
+  })
+
+  const diverged = reconcilePrivateNotesSave({
+    savedNote: "커피",
+    savedTags: "식비",
+    currentNote: "커피와 디저트",
+    currentTags: "식비, 간식",
+    serverPrivate: { note: "커피", tags: ["식비"] },
+  })
+  assert.deepEqual(diverged, {
+    metadata: { note: "커피", tags: ["식비"] },
+    note: "커피와 디저트",
+    tags: "식비, 간식",
+  })
+})
+
+test("createScopedAsyncRunner aborts in-flight ledger writes on account/group scope switch or unmount", () => {
+  const runner = createScopedAsyncRunner("user1:")
+  const task1 = runner.start()
+  assert.equal(task1.signal.aborted, false)
+  assert.equal(task1.isStale(), false)
+  assert.equal(task1.isCurrent(), true)
+  assert.equal(runner.getActiveCount(), 1)
+
+  // Account switch invalidates and aborts previous account's in-flight write
+  runner.setScope("user2:")
+  assert.equal(task1.signal.aborted, true)
+  assert.equal(task1.isStale(), true)
+  assert.equal(task1.isCurrent(), false)
+  assert.equal(runner.isCurrentScope("user1:"), false)
+  assert.equal(runner.isCurrentScope("user2:"), true)
+  assert.equal(runner.getActiveCount(), 0)
+
+  const task2 = runner.start()
+  assert.equal(task2.signal.aborted, false)
+  assert.equal(task2.isStale(), false)
+
+  // Unmount aborts remaining writes
+  runner.dispose()
+  assert.equal(task2.signal.aborted, true)
+  assert.equal(task2.isStale(), true)
+  assert.equal(runner.isCurrentScope("user2:"), false)
 })

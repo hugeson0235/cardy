@@ -10,7 +10,7 @@ import {
   AuthHeading,
   AuthShell,
 } from "./AuthShell.jsx"
-import { authTarget, useVerificationCheck } from "./auth-utils.js"
+import { authTarget, resolveVerificationTokenState, useVerificationCheck } from "./auth-utils.js"
 
 /**
  * Email verification gate handling link verification, 1s resend countdown, inline email edit, and visibility rechecks.
@@ -26,12 +26,13 @@ export function Verification({
   onLogout,
   onAccountChange,
 }) {
+  const tokenState = resolveVerificationTokenState(verificationToken)
   const [localDelivery, setLocalDelivery] = useState(null)
-  const [verifying, setVerifying] = useState(Boolean(verificationToken))
+  const [verifying, setVerifying] = useState(Boolean(tokenState.hasToken && tokenState.isValid))
   const [retryLink, setRetryLink] = useState(false)
   const [sending, setSending] = useState(false)
   const [switching, setSwitching] = useState(false)
-  const [issue, setIssue] = useState("")
+  const [issue, setIssue] = useState(tokenState.initialIssue)
   const [notice, setNotice] = useState("")
   const [editing, setEditing] = useState(false)
   const [now, setNow] = useState(null)
@@ -85,7 +86,7 @@ export function Verification({
   }, [user?.id])
 
   const verifyLink = useCallback(async () => {
-    if (!verificationToken || !user?.id) return
+    if (!verificationToken || !TOKEN_PATTERN.test(verificationToken) || !user?.id) return
     verifyGenerationRef.current += 1
     verifyAbortRef.current?.abort()
     const controller = new AbortController()
@@ -132,7 +133,7 @@ export function Verification({
   }, [verificationToken, user?.id, onVerified])
 
   useEffect(() => {
-    if (!verificationToken || !user?.id) {
+    if (!verificationToken || !TOKEN_PATTERN.test(verificationToken) || !user?.id) {
       verifyGenerationRef.current += 1
       if (verifyAbortRef.current) {
         verifyAbortRef.current.abort()
@@ -140,6 +141,10 @@ export function Verification({
       }
       attempted.current = null
       setVerifying(false)
+      if (verificationToken && !TOKEN_PATTERN.test(verificationToken)) {
+        setRetryLink(false)
+        setIssue(resolveVerificationTokenState(verificationToken).initialIssue)
+      }
       return
     }
     const attemptKey = `${user.id}:${verificationToken}`

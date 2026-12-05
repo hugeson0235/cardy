@@ -4,6 +4,7 @@ import { Button } from "../../ui/Button.jsx"
 import { EmptyState } from "../../ui/Feedback.jsx"
 import { cn } from "../../ui/cn.js"
 import { SpendingTrendSvg } from "./SpendingTrendSvg.jsx"
+import { buildAvailableCurrencyTotals } from "./ledger-utils.js"
 
 /**
  * Find the net minor total for a given ISO currency code.
@@ -44,7 +45,9 @@ export function MoneyLine({ totals = [], fallback = "KRW", className }) {
  * Collapsible disclosure listing non-active currencies for one-click switching.
  */
 export function OtherCurrencies({ totals = [], currency, onSelect, align = "start" }) {
-  const others = (totals ?? []).filter((entry) => entry.currency !== currency)
+  const others = (totals ?? [])
+    .map((entry) => (typeof entry === "string" ? { currency: entry, net_minor: 0 } : entry))
+    .filter((entry) => entry?.currency && entry.currency !== currency)
   if (!others.length) return null
 
   return (
@@ -88,7 +91,7 @@ export function OtherCurrencies({ totals = [], currency, onSelect, align = "star
 /**
  * Primary Swiss balance sheet pairing monthly net spend KPI with the SVG spending trend.
  */
-export function BalanceSheet({ data, currency, group, onDrill, onCurrency }) {
+export function BalanceSheet({ data, currency, availableCurrencies, group, onDrill, onCurrency }) {
   if (!data?.period?.from) {
     return (
       <EmptyState
@@ -105,7 +108,10 @@ export function BalanceSheet({ data, currency, group, onDrill, onCurrency }) {
   const hasComparison = Boolean(data.comparison_period?.from && (active || previous))
   const comparisonScope = data.month === data.today?.slice(0, 7) ? "지난달 같은 기간" : "지난달"
   const showTrend = Boolean(active || previous)
-  const hasActions = data.total > 0 || data.totals.some((entry) => entry.currency !== currency)
+  const currencyOptions = availableCurrencies?.length
+    ? availableCurrencies
+    : buildAvailableCurrencyTotals(data)
+  const hasActions = data.total > 0 || currencyOptions.some((entry) => entry.currency !== currency)
 
   return (
     <section
@@ -175,7 +181,7 @@ export function BalanceSheet({ data, currency, group, onDrill, onCurrency }) {
                 <ArrowRight size={15} strokeWidth={1.85} aria-hidden="true" />
               </Button>
             )}
-            <OtherCurrencies totals={data.totals} currency={currency} onSelect={onCurrency} />
+            <OtherCurrencies totals={currencyOptions} currency={currency} onSelect={onCurrency} />
           </div>
         )}
       </div>

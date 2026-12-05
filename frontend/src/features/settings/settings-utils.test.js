@@ -5,10 +5,15 @@ import { renderToStaticMarkup } from "react-dom/server"
 import {
   ACCOUNT_DELETE_PHRASE,
   MAX_AVATAR_BYTES,
+  avatarBlobMimeType,
+  encodeAvatarUploadBlob,
   formatEmailDeadline,
+  getEmailModalFlags,
   isDeleteConfirmationValid,
   isExactJsonContentType,
+  isSupportedAvatarUploadBlob,
   isWebpBlob,
+  resolveEmailTokenState,
   shouldPollEmailStatus,
   useDocumentVisible,
   validateAccountDeleteInput,
@@ -122,4 +127,82 @@ test("useDocumentVisible renders SSR-safe true snapshot without document", () =>
   }
   const html = renderToStaticMarkup(React.createElement(Probe))
   assert.equal(html, "<span>true</span>")
+})
+
+test("isSupportedAvatarUploadBlob accepts WebP, PNG, and JPEG and rejects empty or unsupported blobs", () => {
+  assert.equal(isSupportedAvatarUploadBlob({ type: "image/webp", size: 100 }), true)
+  assert.equal(isSupportedAvatarUploadBlob({ type: "image/png", size: 100 }), true)
+  assert.equal(isSupportedAvatarUploadBlob({ type: "IMAGE/JPEG; charset=binary", size: 256 }), true)
+  assert.equal(avatarBlobMimeType({ type: "IMAGE/PNG; charset=binary" }), "image/png")
+
+  assert.equal(isSupportedAvatarUploadBlob({ type: "image/gif", size: 100 }), false)
+  assert.equal(isSupportedAvatarUploadBlob({ type: "image/svg+xml", size: 100 }), false)
+  assert.equal(isSupportedAvatarUploadBlob({ type: "image/png", size: 0 }), false)
+  assert.equal(isSupportedAvatarUploadBlob(null), false)
+})
+
+test("encodeAvatarUploadBlob uses WebP first, accepts Safari PNG fallback, and falls back to explicit PNG when WebP returns null", async () => {
+  // 1. Standard WebP browser
+  const webpCalls = []
+  const webpBlob = { type: "image/webp", size: 120 }
+  const outWebp = await encodeAvatarUploadBlob({
+    toBlob(cb, mime, quality) {
+      webpCalls.push([mime, quality])
+      cb(webpBlob)
+    },
+  })
+  assert.equal(outWebp, webpBlob)
+  assert.deepEqual(webpCalls, [["image/webp", 0.88]])
+
+  // 2. Safari returning image/png directly from toBlob(..., "image/webp")
+  const safariCalls = []
+  const safariPng = { type: "image/png", size: 180 }
+  const outSafari = await encodeAvatarUploadBlob({
+    toBlob(cb, mime, quality) {
+      safariCalls.push([mime, quality])
+      cb(safariPng)
+    },
+  })
+  assert.equal(outSafari, safariPng)
+  assert.deepEqual(safariCalls, [["image/webp", 0.88]])
+
+  // 3. Browser returning null for WebP -> falls back to image/png
+  const nullWebpCalls = []
+  const explicitPng = { type: "image/png", size: 210 }
+  const outFallback = await encodeAvatarUploadBlob({
+    toBlob(cb, mime, quality) {
+      nullWebpCalls.push([mime, quality])
+      cb(mime === "image/webp" ? null : explicitPng)
+    },
+  })
+  assert.equal(outFallback, explicitPng)
+  assert.deepEqual(nullWebpCalls, [
+    ["image/webp", 0.88],
+    ["image/png", undefined],
+  ])
+
+  // 4. Both null -> returns null cleanly
+  const failed = await encodeAvatarUploadBlob({ toBlob: (cb) => cb(null) })
+  assert.equal(failed, null)
+})
+
+test("resolveEmailTokenState and getEmailModalFlags reject malformed tokens and keep modals mutually exclusive", () => {
+  const validToken = "A".repeat(43)
+  assert.deepEqual(resolveEmailTokenState(undefined), { hasToken: false, isValid: true, error: null })
+  assert.deepEqual(resolveEmailTokenState(validToken), { hasToken: true, isValid: true, error: null })
+  const malformed = resolveEmailTokenState("bad")
+  assert.equal(malformed.hasToken, true)
+  assert.equal(malformed.isValid, false)
+  assert.ok(malformed.error?.message)
+
+  assert.deepEqual(getEmailModalFlags({ emailToken: "", editor: true, canceling: { email: "a@b.c" } }), {
+    confirmation: false,
+    requestOpen: true,
+    cancelOpen: true,
+  })
+  assert.deepEqual(getEmailModalFlags({ emailToken: validToken, editor: true, canceling: { email: "a@b.c" } }), {
+    confirmation: true,
+    requestOpen: false,
+    cancelOpen: false,
+  })
 })

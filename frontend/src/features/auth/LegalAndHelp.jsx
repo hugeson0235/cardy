@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { request } from "../../core/client.js"
 import { Button } from "../../ui/Button.jsx"
 import { cn } from "../../ui/cn.js"
@@ -9,6 +9,9 @@ import {
   AuthHeading,
   AuthLink,
 } from "./AuthShell.jsx"
+import { focusHelpConfirmation } from "./auth-utils.js"
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 /**
  * Privacy policy and terms of service articles preserving exact Korean legal text.
@@ -91,6 +94,11 @@ export function PublicHelp({ email = "", cards = false }) {
   const [busy, setBusy] = useState(false)
   const emailId = useId()
   const messageId = useId()
+  const confirmationRef = useRef(null)
+
+  useIsomorphicLayoutEffect(() => {
+    focusHelpConfirmation({ reference, element: confirmationRef.current })
+  }, [reference])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -143,8 +151,10 @@ export function PublicHelp({ email = "", cards = false }) {
 
       {reference ? (
         <div
+          ref={confirmationRef}
+          tabIndex={-1}
           role="status"
-          className="mt-5 rounded-[var(--radius-control)] border border-positive/25 bg-positive-soft px-4 py-3.5 text-sm leading-[1.6] text-ink"
+          className="mt-5 rounded-[var(--radius-control)] border border-positive/25 bg-positive-soft px-4 py-3.5 text-sm leading-[1.6] text-ink outline-none focus-visible:outline-2 focus-visible:outline-accent"
         >
           문의가 접수됐어요. 접수 번호는{" "}
           <strong className="font-semibold text-positive tabular-nums">{reference}</strong>예요.

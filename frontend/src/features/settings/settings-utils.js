@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { dateLabel } from "../../core/client.js"
+import { TOKEN_PATTERN } from "../../core/navigation.js"
 
 export const AVATAR_ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
 export const MAX_AVATAR_BYTES = 5 * 1024 * 1024
@@ -93,13 +94,89 @@ export function isExactJsonContentType(contentType) {
   return EXACT_JSON_MEDIA_TYPE.test(raw)
 }
 
+const UPLOADABLE_AVATAR_MIME = new Set(["image/webp", "image/png", "image/jpeg"])
+
+/**
+ * Extract the normalized lowercase MIME type from a Blob/File `type` string.
+ */
+export function avatarBlobMimeType(blob) {
+  return String(blob?.type || "").split(";", 1)[0].trim().toLowerCase()
+}
+
 /**
  * Return whether an encoded canvas Blob is a non-empty `image/webp` payload.
  */
 export function isWebpBlob(blob) {
   if (!blob || !Number.isFinite(blob.size) || blob.size <= 0) return false
-  const mediaType = String(blob.type || "").split(";", 1)[0].trim().toLowerCase()
-  return mediaType === "image/webp"
+  return avatarBlobMimeType(blob) === "image/webp"
+}
+
+/**
+ * Return whether an encoded canvas Blob is a non-empty `image/webp`, `image/png`, or `image/jpeg` payload
+ * supported by `PUT /api/auth/avatar` (including Safari/iOS PNG fallback).
+ */
+export function isSupportedAvatarUploadBlob(blob) {
+  if (!blob || !Number.isFinite(blob.size) || blob.size <= 0) return false
+  return UPLOADABLE_AVATAR_MIME.has(avatarBlobMimeType(blob))
+}
+
+function canvasToBlob(canvas, mimeType, quality) {
+  return new Promise((resolve) => {
+    if (!canvas || typeof canvas.toBlob !== "function") {
+      resolve(null)
+      return
+    }
+    try {
+      canvas.toBlob(resolve, mimeType, quality)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+/**
+ * Encode an avatar canvas as WebP (0.88), falling back cleanly when Safari returns PNG or null.
+ */
+export async function encodeAvatarUploadBlob(canvas) {
+  const firstAttempt = await canvasToBlob(canvas, "image/webp", 0.88)
+  if (isSupportedAvatarUploadBlob(firstAttempt)) {
+    return firstAttempt
+  }
+  const pngFallback = await canvasToBlob(canvas, "image/png")
+  if (isSupportedAvatarUploadBlob(pngFallback)) {
+    return pngFallback
+  }
+  return null
+}
+
+/**
+ * Validate `/settings/email/{token}` token structure before issuing `/account/email/preview`.
+ */
+export function resolveEmailTokenState(emailToken) {
+  const hasToken = Boolean(emailToken)
+  const isValid = !hasToken || TOKEN_PATTERN.test(emailToken)
+  return {
+    hasToken,
+    isValid,
+    error: isValid
+      ? null
+      : {
+          status: 410,
+          message: "확인 링크를 사용할 수 없어요. 내 계정에서 이메일 변경을 다시 요청해 주세요.",
+        },
+  }
+}
+
+/**
+ * Derive mutually exclusive dialog flags so request and cancel modals never mount over an active token route.
+ */
+export function getEmailModalFlags({ emailToken, editor, canceling }) {
+  const confirmation = Boolean(emailToken)
+  return {
+    confirmation,
+    requestOpen: Boolean(editor && !confirmation),
+    cancelOpen: Boolean(canceling && !confirmation),
+  }
 }
 
 function subscribeVisibility(callback) {

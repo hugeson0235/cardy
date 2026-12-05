@@ -55,7 +55,9 @@ export function CredentialsForm({
       <AuthHeading>{create ? "회원가입" : "로그인"}</AuthHeading>
       <p className="mt-2.5 text-sm leading-[1.6] text-ink-secondary break-words">
         {verificationToken && !create
-          ? "인증 메일을 받은 계정으로 로그인해 주세요."
+          ? TOKEN_PATTERN.test(verificationToken)
+            ? "인증 메일을 받은 계정으로 로그인해 주세요."
+            : "인증 링크를 다시 확인해 주세요. 로그인한 뒤 새 인증 메일을 요청할 수 있어요."
           : invitation
             ? "초대받은 이메일로 로그인하거나 가입해 주세요."
             : create

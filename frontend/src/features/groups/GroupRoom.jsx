@@ -71,7 +71,7 @@ function PrivateTransactionDrawer({ id, active, docVisible, onClose, onCloseAuto
   const issue = result.error || categories.error
   return (
     <Drawer
-      open
+      open={active}
       onOpenChange={(open) => {
         if (!open) onClose?.()
       }}
@@ -109,6 +109,7 @@ function GroupRoomBody({
   )
 
   const [dashboardRevision, setDashboardRevision] = useState(0)
+  const [ledgerResetKey, setLedgerResetKey] = useState(0)
   const routeParams = new URLSearchParams(routeSearch)
   const panel = routeParams.get("panel")
   const tab = !transactionId && ["members", "activity"].includes(panel) ? panel : "ledger"
@@ -122,6 +123,7 @@ function GroupRoomBody({
       ]),
     [data?.filter, data?.members],
   )
+  const metaScopeSignature = data ? reviewContext : null
 
   const [reading, setReading] = useState(false)
   const [editing, setEditing] = useState(null)
@@ -135,6 +137,7 @@ function GroupRoomBody({
   const [seenError, setSeenError] = useState("")
   const [markingSeen, setMarkingSeen] = useState(false)
 
+  const roomHeadingRef = useRef(null)
   const shareButtonRef = useRef(null)
   const workbenchRef = useRef(null)
   const privateOpenerRef = useRef(null)
@@ -143,6 +146,7 @@ function GroupRoomBody({
   const manageHeadingRef = useRef(null)
   const tabsNavRef = useRef(null)
   const prevTabRef = useRef(tab)
+  const prevMetaScopeRef = useRef(null)
   const mountedRef = useRef(true)
   const roomGenRef = useRef(0)
   const seenControllerRef = useRef(null)
@@ -175,8 +179,23 @@ function GroupRoomBody({
   }, [firstScopeSetup])
 
   useEffect(() => {
+    if (!metaScopeSignature) {
+      prevMetaScopeRef.current = null
+      return
+    }
+    if (prevMetaScopeRef.current !== null && prevMetaScopeRef.current !== metaScopeSignature) {
+      setLedgerResetKey((value) => value + 1)
+    }
+    prevMetaScopeRef.current = metaScopeSignature
+  }, [metaScopeSignature])
+
+  useEffect(() => {
     if (prevTabRef.current === tab) return
     prevTabRef.current = tab
+    setAction(null)
+    if (tab !== "members") {
+      setRenaming(false)
+    }
     if (tab === "ledger") {
       setDashboardRevision((value) => value + 1)
     }
@@ -184,11 +203,9 @@ function GroupRoomBody({
   }, [tab, refresh])
 
   useEffect(() => {
-    if (tab !== "ledger" || !scopeOpen) {
-      privateOpenerRef.current = null
-      setPrivateId(null)
-    }
-  }, [tab, scopeOpen])
+    privateOpenerRef.current = null
+    setPrivateId(null)
+  }, [tab, scopeOpen, routeSearch, transactionId])
 
   useEffect(() => {
     const prevId = prevPrivateIdRef.current
@@ -201,6 +218,8 @@ function GroupRoomBody({
         target.focus()
       } else if (shareButtonRef.current?.isConnected) {
         shareButtonRef.current.focus()
+      } else if (roomHeadingRef.current?.isConnected) {
+        roomHeadingRef.current.focus()
       }
     })
     return () => cancelAnimationFrame(frame)
@@ -358,6 +377,7 @@ function GroupRoomBody({
       run: async (signal) => {
         await request(`${path}/filter`, { method: "DELETE", signal })
         if (signal?.aborted) return
+        setLedgerResetKey((value) => value + 1)
         updateData({ filter: null, filter_summary: null, filter_category_based: false })
         resetWorkspaces()
         showScope(false, { force: true })
@@ -398,7 +418,11 @@ function GroupRoomBody({
         <>
           <header className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink break-words">
+              <h1
+                ref={roomHeadingRef}
+                tabIndex={-1}
+                className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink break-words outline-none"
+              >
                 {data.group.name}
               </h1>
               <p className="mt-1 tabular-nums text-[13px] text-ink-secondary">
@@ -536,6 +560,7 @@ function GroupRoomBody({
               else showScope(false)
             }}
             onSaved={(result) => {
+              setLedgerResetKey((value) => value + 1)
               updateData({
                 filter: result.filter,
                 filter_summary: result.summary,
@@ -551,6 +576,7 @@ function GroupRoomBody({
 
           <section id="group-shared-ledger" aria-label="공유 장부" hidden={tab !== "ledger"}>
             <Dashboard
+              key={ledgerResetKey}
               groupId={groupId}
               active={tab === "ledger"}
               revision={dashboardRevision}
@@ -592,7 +618,7 @@ function GroupRoomBody({
           </section>
 
           <ConfirmDialog
-            open={Boolean(action)}
+            open={Boolean(action) && overlaysAllowed}
             action={action}
             onClose={() => setAction(null)}
             fallbackFocus={() =>
@@ -600,7 +626,7 @@ function GroupRoomBody({
             }
           />
 
-          {privateId && (
+          {privateId && overlaysAllowed && scopeOpen && tab === "ledger" && (
             <PrivateTransactionDrawer
               key={`${groupRoomScopeKey(groupId, userId)}:${privateId}`}
               id={privateId}

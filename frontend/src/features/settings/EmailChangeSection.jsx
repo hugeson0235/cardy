@@ -6,6 +6,8 @@ import { Modal } from "../../ui/Dialogs.jsx"
 import { StatusBadge } from "../../ui/Feedback.jsx"
 import {
   formatEmailDeadline,
+  getEmailModalFlags,
+  resolveEmailTokenState,
   shouldPollEmailStatus,
   useDocumentVisible,
 } from "./settings-utils.js"
@@ -31,7 +33,9 @@ export function EmailChangeSection({
   const [editorKey, setEditorKey] = useState(0)
   const [tokenBusy, setTokenBusy] = useState(false)
   const [requestBusy, setRequestBusy] = useState(false)
-  const [issue, setIssue] = useState(null)
+  const [requestError, setRequestError] = useState(null)
+  const [cancelError, setCancelError] = useState(null)
+  const [tokenError, setTokenError] = useState(null)
   const [notice, setNotice] = useState("")
   const [status, setStatus] = useState(null)
   const [statusError, setStatusError] = useState("")
@@ -57,11 +61,17 @@ export function EmailChangeSection({
   const userId = user?.id
   const tokenScope = emailToken || ""
   const verified = user?.verification_status === "verified"
-  const confirmation = Boolean(emailToken)
-  const displayed = confirmation || editor
+  const { isValid: validEmailToken, error: invalidTokenError } = resolveEmailTokenState(emailToken)
+  const { confirmation, requestOpen, cancelOpen } = getEmailModalFlags({
+    emailToken,
+    editor,
+    canceling,
+  })
+  const displayed = confirmation || requestOpen
   const busy = confirmation ? tokenBusy : requestBusy
-  const reviewed = preview?.token === emailToken ? preview : null
-  const scopedIssue = issue?.scope === tokenScope ? issue.error : null
+  const reviewed = validEmailToken && preview?.token === emailToken ? preview : null
+  const scopedTokenError =
+    validEmailToken && tokenError?.token === tokenScope ? tokenError.error : null
   const pending = status?.pending
 
   useEffect(() => {
@@ -92,6 +102,18 @@ export function EmailChangeSection({
       setTokenBusy(false)
     }
   }, [tokenScope])
+
+  useEffect(() => {
+    if (!confirmation) return
+    requestActionGenRef.current += 1
+    requestActionControllerRef.current?.abort()
+    requestActionControllerRef.current = null
+    setRequestBusy(false)
+    setEditor(false)
+    setCanceling(null)
+    setRequestError(null)
+    setCancelError(null)
+  }, [confirmation, tokenScope])
 
   const loadStatus = useCallback(
     ({ abortPrevious = false } = {}) => {
@@ -175,7 +197,7 @@ export function EmailChangeSection({
   }, [statusSending, docVisible, userId, loadStatus])
 
   useEffect(() => {
-    if (!emailToken || !userId) {
+    if (!emailToken || !validEmailToken || !userId) {
       previewGenRef.current += 1
       previewControllerRef.current?.abort()
       previewControllerRef.current = null
@@ -219,15 +241,12 @@ export function EmailChangeSection({
         previewControllerRef.current = null
       }
     }
-  }, [emailToken, userId, previewRevision])
-
-  function setScopedIssue(error) {
-    setIssue(error ? { scope: tokenScope, error } : null)
-  }
+  }, [emailToken, validEmailToken, userId, previewRevision])
 
   function closeModal() {
     setEditor(false)
-    setIssue(null)
+    setRequestError(null)
+    setTokenError(null)
     if (confirmation) {
       navigate("/settings", { replace: true, scroll: false })
     }
@@ -235,7 +254,7 @@ export function EmailChangeSection({
 
   function closeCancelModal() {
     setCanceling(null)
-    setIssue(null)
+    setCancelError(null)
   }
 
   function restoreToEmailButton(event) {
@@ -246,6 +265,10 @@ export function EmailChangeSection({
   }
 
   function restoreToCancelOrEmailButton(event) {
+    if (activeTokenRef.current) {
+      event.preventDefault()
+      return
+    }
     const target = cancelButtonRef.current?.isConnected
       ? cancelButtonRef.current
       : emailButtonRef.current?.isConnected
@@ -258,7 +281,7 @@ export function EmailChangeSection({
 
   async function submit(event) {
     event.preventDefault()
-    if (busy || signingOut || (confirmation && !reviewed?.data)) return
+    if (busy || signingOut || (confirmation && (!validEmailToken || !reviewed?.data))) return
 
     const openedAt = typeof window !== "undefined" ? window.location.hash : ""
     const submitToken = tokenScope
@@ -270,7 +293,7 @@ export function EmailChangeSection({
       tokenActionControllerRef.current = controller
       const gen = (tokenActionGenRef.current += 1)
 
-      setIssue(null)
+      setTokenError(null)
       setNotice("")
       setTokenBusy(true)
       try {
@@ -311,7 +334,7 @@ export function EmailChangeSection({
         if ([409, 410].includes(error.status)) {
           setPreview({ token: submitToken, error })
         } else {
-          setScopedIssue(error)
+          setTokenError({ token: submitToken, error })
         }
         refreshStatus()
       } finally {
@@ -334,7 +357,7 @@ export function EmailChangeSection({
     requestActionControllerRef.current = controller
     const gen = (requestActionGenRef.current += 1)
 
-    setIssue(null)
+    setRequestError(null)
     setNotice("")
     setRequestBusy(true)
     try {
@@ -350,7 +373,7 @@ export function EmailChangeSection({
       setNotice("확인 메일을 보냈어요.")
       refreshStatus()
       setEditor(false)
-      if (!activeTokenRef.current) setIssue(null)
+      if (!activeTokenRef.current) setRequestError(null)
     } catch (error) {
       if (
         controller.signal.aborted ||
@@ -361,7 +384,7 @@ export function EmailChangeSection({
         return
       }
       if (!activeTokenRef.current) {
-        setIssue({ scope: "", error })
+        setRequestError(error)
       }
       refreshStatus()
     } finally {
@@ -375,14 +398,14 @@ export function EmailChangeSection({
   }
 
   async function cancelRequest() {
-    if (requestBusy || !canceling) return
+    if (requestBusy || !canceling || activeTokenRef.current) return
     requestActionControllerRef.current?.abort()
     const controller = new AbortController()
     requestActionControllerRef.current = controller
     const gen = (requestActionGenRef.current += 1)
 
     setRequestBusy(true)
-    setIssue(null)
+    setCancelError(null)
     try {
       await request("/account/email", {
         method: "DELETE",
@@ -402,7 +425,9 @@ export function EmailChangeSection({
       ) {
         return
       }
-      setIssue({ scope: activeTokenRef.current, error })
+      if (!activeTokenRef.current) {
+        setCancelError(error)
+      }
     } finally {
       if (requestActionControllerRef.current === controller) {
         requestActionControllerRef.current = null
@@ -414,7 +439,9 @@ export function EmailChangeSection({
     }
   }
 
-  const formError = scopedIssue || reviewed?.error
+  const formError = confirmation
+    ? invalidTokenError || scopedTokenError || reviewed?.error
+    : requestError
 
   return (
     <div className="grid gap-3 py-3.5 first:pt-0">
@@ -443,7 +470,7 @@ export function EmailChangeSection({
           variant="secondary"
           size="sm"
           onClick={() => {
-            setIssue(null)
+            setRequestError(null)
             setEditorKey((value) => value + 1)
             setEditor(true)
           }}
@@ -470,7 +497,7 @@ export function EmailChangeSection({
             variant="ghost"
             size="sm"
             onClick={() => {
-              setIssue(null)
+              setCancelError(null)
               setCanceling(pending)
             }}
             className="text-accent hover:bg-surface hover:text-accent-hover"
@@ -552,6 +579,7 @@ export function EmailChangeSection({
                 </div>
               </dl>
             ) : (
+              validEmailToken &&
               !reviewed && (
                 <p className="text-[13px] text-ink-secondary" role="status">
                   변경할 이메일을 확인하고 있어요…
@@ -599,7 +627,7 @@ export function EmailChangeSection({
             </p>
           )}
 
-          {confirmation && reviewed?.error?.status === 410 && (
+          {confirmation && validEmailToken && reviewed?.error?.status === 410 && (
             <Button
               type="button"
               variant="link"
@@ -608,7 +636,8 @@ export function EmailChangeSection({
               onClick={() =>
                 onLogout?.({
                   stay: true,
-                  reportError: (message) => setScopedIssue({ status: 410, message }),
+                  reportError: (message) =>
+                    setTokenError({ token: tokenScope, error: { status: 410, message } }),
                 })
               }
               className="justify-self-start"
@@ -617,13 +646,13 @@ export function EmailChangeSection({
             </Button>
           )}
 
-          {confirmation && reviewed?.error && reviewed.error.status !== 410 && (
+          {confirmation && validEmailToken && reviewed?.error && reviewed.error.status !== 410 && (
             <Button
               type="button"
               variant="link"
               size="sm"
               onClick={() => {
-                setIssue(null)
+                setTokenError(null)
                 setPreview(null)
                 setPreviewRevision((generation) => generation + 1)
               }}
@@ -645,7 +674,7 @@ export function EmailChangeSection({
             <Button
               type="submit"
               variant="primary"
-              disabled={busy || signingOut || (confirmation && !reviewed?.data)}
+              disabled={busy || signingOut || (confirmation && (!validEmailToken || !reviewed?.data))}
             >
               {busy ? "처리 중…" : confirmation ? "이메일 변경 완료" : "확인 메일 보내기"}
             </Button>
@@ -654,7 +683,7 @@ export function EmailChangeSection({
       </Modal>
 
       <Modal
-        open={Boolean(canceling)}
+        open={cancelOpen}
         busy={requestBusy}
         onOpenChange={(open) => {
           if (!open && !requestBusy) closeCancelModal()
@@ -664,9 +693,9 @@ export function EmailChangeSection({
         description="취소하면 해당 이메일의 확인 링크가 만료돼요."
       >
         <p className="text-sm font-semibold text-ink break-all">{canceling?.email}</p>
-        {scopedIssue && (
+        {cancelError && (
           <p className="text-[13px] font-medium text-negative break-words" role="alert">
-            {scopedIssue.message}
+            {cancelError.message}
           </p>
         )}
         <div className="flex flex-wrap justify-end gap-2">

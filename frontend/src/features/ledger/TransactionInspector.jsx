@@ -10,6 +10,7 @@ import {
   IMPACT_TOKEN_TTL_MS,
   computeImpactExpiresAt,
   isImpactTokenValid,
+  reconcilePrivateNotesSave,
 } from "./ledger-utils.js"
 
 const CONTROL_FIELD_CLASS =
@@ -122,6 +123,9 @@ function PrivateNotes({ row, onSaved }) {
   const noteId = useId()
   const tagsId = useId()
   const controllerRef = useRef(null)
+  const mountedRef = useRef(true)
+  const saveGenRef = useRef(0)
+  const latestDraftRef = useRef({ note: row.private.note, tags: row.private.tags.join(", ") })
   const [metadata, setMetadata] = useState(row.private)
   const [note, setNote] = useState(row.private.note)
   const [tags, setTags] = useState(row.private.tags.join(", "))
@@ -135,13 +139,22 @@ function PrivateNotes({ row, onSaved }) {
   const altered = note !== metadata.note || selectedTags.join(", ") !== metadata.tags.join(", ")
 
   useEffect(() => {
+    latestDraftRef.current = { note, tags }
+  }, [note, tags])
+
+  useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
+      saveGenRef.current += 1
       controllerRef.current?.abort()
+      controllerRef.current = null
     }
   }, [row.id])
 
   async function save(event) {
     event.preventDefault()
+    if (busy) return
     setStatus("")
     if (selectedTags.length > 10 || selectedTags.some((tag) => tag.length > 30)) {
       setError("태그는 10개까지, 한 태그당 30자까지 입력할 수 있어요.")
@@ -150,24 +163,46 @@ function PrivateNotes({ row, onSaved }) {
     controllerRef.current?.abort()
     const controller = new AbortController()
     controllerRef.current = controller
+    const gen = (saveGenRef.current += 1)
+    const savedNote = note
+    const savedTags = tags
     setError("")
     setBusy(true)
     try {
       const result = await request(`/dashboard/personal/transactions/${row.id}/private`, {
         method: "PUT",
-        body: { note, tags: selectedTags },
+        body: { note: savedNote, tags: selectedTags },
         signal: controller.signal,
       })
-      if (controller.signal.aborted) return
-      setMetadata(result.private)
-      setNote(result.private.note)
-      setTags(result.private.tags.join(", "))
+      if (controller.signal.aborted || !mountedRef.current || saveGenRef.current !== gen) return
+      const reconciled = reconcilePrivateNotesSave({
+        savedNote,
+        savedTags,
+        currentNote: latestDraftRef.current.note,
+        currentTags: latestDraftRef.current.tags,
+        serverPrivate: result.private,
+      })
+      setMetadata(reconciled.metadata)
+      setNote(reconciled.note)
+      setTags(reconciled.tags)
       setStatus("개인 메모와 태그를 저장했어요.")
       onSaved?.()
     } catch (issue) {
-      if (!controller.signal.aborted) setError(issue.message)
+      if (
+        !controller.signal.aborted &&
+        mountedRef.current &&
+        saveGenRef.current === gen &&
+        issue?.name !== "AbortError"
+      ) {
+        setError(issue.message)
+      }
     } finally {
-      if (!controller.signal.aborted) setBusy(false)
+      if (controllerRef.current === controller) {
+        controllerRef.current = null
+      }
+      if (mountedRef.current && saveGenRef.current === gen) {
+        setBusy(false)
+      }
     }
   }
 
@@ -189,7 +224,7 @@ function PrivateNotes({ row, onSaved }) {
         내 가계부의 검색에 사용돼요. 그룹에서는 나만의 메모와 태그가 보이지 않아요.
       </p>
 
-      <form onSubmit={save} className="mt-3 grid gap-3">
+      <form onSubmit={save} aria-busy={busy} className="mt-3 grid gap-3">
         <div className="grid gap-1.5">
           <label htmlFor={noteId} className="text-[13px] font-medium text-ink-secondary">
             메모
@@ -198,9 +233,14 @@ function PrivateNotes({ row, onSaved }) {
             id={noteId}
             rows={3}
             maxLength={1000}
+            disabled={busy}
             value={note}
-            onChange={(event) => setNote(event.target.value)}
-            className="w-full resize-y rounded-[var(--radius-control)] border border-border-strong bg-surface px-3 py-2 text-sm text-ink transition-[border-color] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus:border-accent focus:outline-none"
+            onChange={(event) => {
+              const nextNote = event.target.value
+              latestDraftRef.current = { ...latestDraftRef.current, note: nextNote }
+              setNote(nextNote)
+            }}
+            className="w-full resize-y rounded-[var(--radius-control)] border border-border-strong bg-surface px-3 py-2 text-sm text-ink transition-[border-color,background-color] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus:border-accent focus:outline-none disabled:bg-subtle disabled:text-ink-tertiary"
           />
         </div>
 
@@ -211,8 +251,13 @@ function PrivateNotes({ row, onSaved }) {
           <input
             id={tagsId}
             maxLength={330}
+            disabled={busy}
             value={tags}
-            onChange={(event) => setTags(event.target.value)}
+            onChange={(event) => {
+              const nextTags = event.target.value
+              latestDraftRef.current = { ...latestDraftRef.current, tags: nextTags }
+              setTags(nextTags)
+            }}
             className={CONTROL_FIELD_CLASS}
           />
         </div>

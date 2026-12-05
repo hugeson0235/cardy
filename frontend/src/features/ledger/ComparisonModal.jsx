@@ -7,8 +7,8 @@ import { periodLabel } from "./BalanceSheet.jsx"
 /**
  * Period comparison modal allowing one-click drill-down into current or prior month category transactions.
  */
-export function ComparisonModal({ comparison, data, taxonomy, onClose, onDrill }) {
-  if (!comparison || !data) return null
+export function ComparisonModal({ open = true, comparison, data, taxonomy, onClose, onDrill }) {
+  if (!open || !comparison || !data) return null
 
   const categoryTitle = taxonomy.major[comparison.major_id] || "미분류"
   const periods = [

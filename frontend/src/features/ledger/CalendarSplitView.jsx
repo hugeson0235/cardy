@@ -72,6 +72,7 @@ function DayBreakdown({ data, day, onMember, onClear, viewerId }) {
 export function CalendarSplitView({
   data,
   currency,
+  availableCurrencies,
   onCurrency,
   onDay,
   selected,
@@ -137,7 +138,12 @@ export function CalendarSplitView({
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <OtherCurrencies totals={data.totals} currency={currency} onSelect={onCurrency} align="end" />
+            <OtherCurrencies
+              totals={availableCurrencies?.length ? availableCurrencies : data.totals}
+              currency={currency}
+              onSelect={onCurrency}
+              align="end"
+            />
             <Button
               type="button"
               variant="secondary"

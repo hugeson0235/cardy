@@ -1,73 +1,53 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
-import { request } from "../../core/client.js"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Button } from "../../ui/Button.jsx"
 import { ErrorState, ScreenSkeleton } from "../../ui/Feedback.jsx"
 import { CardDetail } from "./CardDetail.jsx"
 import { CardPreview, IssuerMark } from "./CardPlate.jsx"
 import { CardsOverview } from "./CardsOverview.jsx"
 import { ConnectWizard } from "./ConnectWizard.jsx"
 import { IssuerHoldings } from "./IssuerHoldings.jsx"
-import {
-  applyDisconnectFocusStep,
-  cardsRouteKey,
-  resolveMutationFollowUp,
-  shouldAcceptGetSnapshot,
-  shouldAcceptMutationSnapshot,
-  useDocumentVisible,
-} from "./cards-utils.js"
+import { applyDisconnectFocusStep, useCardsWorkspace } from "./cards-utils.js"
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 export { CardDetail, CardPreview, CardsOverview, ConnectWizard, IssuerHoldings, IssuerMark }
 
+/**
+ * Non-blocking alert banner shown over cached card views when background revalidation fails.
+ */
+export function CardsRefreshBanner({ message, onRetry }) {
+  if (!message) return null
+  return (
+    <div
+      role="alert"
+      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] border border-negative/25 bg-negative-soft px-4 py-3 text-[13px] font-medium text-negative"
+    >
+      <span className="min-w-0 flex-1 break-words">{message}</span>
+      {onRetry && (
+        <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
+          다시 시도
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify, user }) {
-  const docVisible = useDocumentVisible()
-  const routeKey = cardsRouteKey(route, search)
-  const [overview, setOverview] = useState(null)
-  const [error, setError] = useState("")
+  const {
+    routeKey,
+    overview,
+    error,
+    refreshError,
+    loadOverview,
+    updateOverview,
+    runMutation,
+  } = useCardsWorkspace({
+    route,
+    search,
+    userId: user?.id ?? "",
+  })
   const [pendingDisconnectFromKey, setPendingDisconnectFromKey] = useState("")
-
   const workspaceRef = useRef(null)
-  const mountedRef = useRef(true)
-  const overviewControllerRef = useRef(null)
-  const mutationControllersRef = useRef(new Set())
-  const overviewGenRef = useRef(0)
-  const mutationEpochRef = useRef(0)
-  const latestSnapshotEpochRef = useRef(0)
-  const activeUserIdRef = useRef(user?.id ?? "")
-  const activeRouteKeyRef = useRef(routeKey)
-  const docVisibleRef = useRef(docVisible)
-  const overviewRef = useRef(null)
-  const deferredRevalidateRef = useRef(false)
-
-  useIsomorphicLayoutEffect(() => {
-    overviewRef.current = overview
-  }, [overview])
-
-  useIsomorphicLayoutEffect(() => {
-    activeUserIdRef.current = user?.id ?? ""
-  }, [user?.id])
-
-  useIsomorphicLayoutEffect(() => {
-    activeRouteKeyRef.current = routeKey
-  }, [routeKey])
-
-  useIsomorphicLayoutEffect(() => {
-    docVisibleRef.current = docVisible
-  }, [docVisible])
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      overviewGenRef.current += 1
-      overviewControllerRef.current?.abort()
-      overviewControllerRef.current = null
-      for (const controller of mutationControllersRef.current) {
-        controller.abort()
-      }
-      mutationControllersRef.current.clear()
-    }
-  }, [])
 
   useIsomorphicLayoutEffect(() => {
     if (!pendingDisconnectFromKey) return
@@ -78,184 +58,6 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
       container: workspaceRef.current,
     })
   }, [pendingDisconnectFromKey, routeKey, overview])
-
-  const loadOverview = useCallback((blocking = false) => {
-    overviewControllerRef.current?.abort()
-    const controller = new AbortController()
-    overviewControllerRef.current = controller
-    const gen = (overviewGenRef.current += 1)
-    const startedAtEpoch = latestSnapshotEpochRef.current
-    const expectedUserId = activeUserIdRef.current
-    deferredRevalidateRef.current = false
-
-    if (blocking || !overviewRef.current) {
-      setError("")
-    }
-
-    return request("/cards", { signal: controller.signal })
-      .then((nextOverview) => {
-        if (
-          !shouldAcceptGetSnapshot({
-            aborted: controller.signal.aborted,
-            mounted: mountedRef.current,
-            sameUser: activeUserIdRef.current === expectedUserId,
-            requestGen: gen,
-            activeGen: overviewGenRef.current,
-            startedAtEpoch,
-            latestSnapshotEpoch: latestSnapshotEpochRef.current,
-          })
-        ) {
-          return null
-        }
-        overviewRef.current = nextOverview
-        setError("")
-        setOverview(nextOverview)
-        return nextOverview
-      })
-      .catch((issue) => {
-        if (
-          !shouldAcceptGetSnapshot({
-            aborted: controller.signal.aborted || issue?.name === "AbortError",
-            mounted: mountedRef.current,
-            sameUser: activeUserIdRef.current === expectedUserId,
-            requestGen: gen,
-            activeGen: overviewGenRef.current,
-            startedAtEpoch,
-            latestSnapshotEpoch: latestSnapshotEpochRef.current,
-          })
-        ) {
-          return null
-        }
-        if (!overviewRef.current || blocking) {
-          setError(issue.message)
-        }
-        return null
-      })
-      .finally(() => {
-        if (overviewControllerRef.current === controller) {
-          overviewControllerRef.current = null
-        }
-      })
-  }, [])
-
-  useEffect(() => {
-    if (!docVisible) {
-      overviewGenRef.current += 1
-      overviewControllerRef.current?.abort()
-      overviewControllerRef.current = null
-      return undefined
-    }
-    loadOverview(!overviewRef.current)
-    return () => {
-      overviewGenRef.current += 1
-      overviewControllerRef.current?.abort()
-      overviewControllerRef.current = null
-    }
-  }, [docVisible, routeKey, loadOverview])
-
-  const commitSnapshot = useCallback((nextOverview, mutationEpoch = null) => {
-    if (
-      mutationEpoch !== null &&
-      !shouldAcceptMutationSnapshot({
-        mounted: mountedRef.current,
-        sameUser: true,
-        mutationEpoch,
-        latestSnapshotEpoch: latestSnapshotEpochRef.current,
-      })
-    ) {
-      return false
-    }
-    if (mutationEpoch !== null) {
-      latestSnapshotEpochRef.current = mutationEpoch
-    }
-    overviewGenRef.current += 1
-    overviewControllerRef.current?.abort()
-    overviewControllerRef.current = null
-    overviewRef.current = nextOverview
-    setError("")
-    setOverview(nextOverview)
-    return true
-  }, [])
-
-  const updateOverview = useCallback(
-    (nextOverview) => {
-      commitSnapshot(nextOverview, (mutationEpochRef.current += 1))
-    },
-    [commitSnapshot],
-  )
-
-  const runMutation = useCallback(
-    async (operation, { recoverOnError = true } = {}) => {
-      const controller = new AbortController()
-      mutationControllersRef.current.add(controller)
-      const expectedUserId = activeUserIdRef.current
-      const startedRouteKey = activeRouteKeyRef.current
-      const mutationEpoch = (mutationEpochRef.current += 1)
-
-      try {
-        const result = await operation(controller.signal)
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          activeUserIdRef.current !== expectedUserId
-        ) {
-          const aborted = new Error("Aborted")
-          aborted.name = "AbortError"
-          throw aborted
-        }
-        const hasOverview = Boolean(
-          result &&
-            typeof result === "object" &&
-            Array.isArray(result.cards) &&
-            Array.isArray(result.connections),
-        )
-        let staleMutationSnapshot = false
-        if (hasOverview) {
-          const accepted = commitSnapshot(result, mutationEpoch)
-          if (!accepted) staleMutationSnapshot = true
-        }
-        const followUp = resolveMutationFollowUp({
-          routeChanged: activeRouteKeyRef.current !== startedRouteKey,
-          hasOverviewResult: hasOverview,
-          staleMutationSnapshot,
-          hadError: false,
-          visible: docVisibleRef.current,
-        })
-        if (followUp === "revalidate") {
-          loadOverview(false)
-        } else if (followUp === "defer") {
-          deferredRevalidateRef.current = true
-        }
-        return result
-      } catch (issue) {
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          activeUserIdRef.current !== expectedUserId ||
-          issue?.name === "AbortError"
-        ) {
-          throw issue
-        }
-        const routeChanged = activeRouteKeyRef.current !== startedRouteKey
-        const shouldRecover = (recoverOnError && issue?.status !== 409) || routeChanged
-        let freshOverview = null
-        if (shouldRecover) {
-          if (docVisibleRef.current) {
-            freshOverview = await loadOverview(false)
-          } else {
-            deferredRevalidateRef.current = true
-          }
-        }
-        if (freshOverview && issue && typeof issue === "object") {
-          issue.freshOverview = freshOverview
-        }
-        throw issue
-      } finally {
-        mutationControllersRef.current.delete(controller)
-      }
-    },
-    [commitSnapshot, loadOverview],
-  )
 
   let content
   if (!overview) {
@@ -321,6 +123,9 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
 
   return (
     <div ref={workspaceRef} tabIndex={-1} className="min-w-0 outline-none">
+      {overview && (
+        <CardsRefreshBanner message={refreshError} onRetry={() => loadOverview(false)} />
+      )}
       {content}
     </div>
   )

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import React from "react"
 import {
   PRIMARY_ISSUERS,
   applyDisconnectFocusStep,
@@ -13,9 +14,175 @@ import {
   resolveMutationFollowUp,
   shouldAcceptGetSnapshot,
   shouldAcceptMutationSnapshot,
+  shouldAwaitErrorRecovery,
+  shouldRetryRecoveryGet,
   sortIssuersForConnect,
   transactionsPath,
+  useCardsWorkspace,
 } from "./cards-utils.js"
+
+/**
+ * Minimal React 19 dispatcher harness supporting useState, useRef, useCallback, useLayoutEffect, useEffect, and useSyncExternalStore.
+ */
+function mountHook(renderHook) {
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+  const states = []
+  const refs = []
+  const callbacks = []
+  const committedLayoutEffects = []
+  const committedEffects = []
+  let stagedLayoutEffects = []
+  let stagedEffects = []
+  let hookIndex = 0
+  let currentProps = null
+  let latestResult = null
+  let rerenderScheduled = false
+  let mounted = true
+
+  function shallowDepsEqual(prev, next) {
+    if (!prev || !next || prev.length !== next.length) return false
+    for (let i = 0; i < prev.length; i += 1) {
+      if (!Object.is(prev[i], next[i])) return false
+    }
+    return true
+  }
+
+  const dispatcher = {
+    useState(initial) {
+      const idx = hookIndex++
+      if (!(idx in states)) {
+        states[idx] = typeof initial === "function" ? initial() : initial
+      }
+      const setState = (updater) => {
+        const nextValue = typeof updater === "function" ? updater(states[idx]) : updater
+        if (!Object.is(states[idx], nextValue)) {
+          states[idx] = nextValue
+          if (mounted) rerenderScheduled = true
+        }
+      }
+      return [states[idx], setState]
+    },
+    useRef(initial) {
+      const idx = hookIndex++
+      if (!(idx in refs)) {
+        refs[idx] = { current: initial }
+      }
+      return refs[idx]
+    },
+    useCallback(fn, deps) {
+      const idx = hookIndex++
+      const prev = callbacks[idx]
+      if (!prev || !shallowDepsEqual(prev.deps, deps)) {
+        callbacks[idx] = { fn, deps }
+      }
+      return callbacks[idx].fn
+    },
+    useLayoutEffect(create, deps) {
+      const idx = hookIndex++
+      const prev = committedLayoutEffects[idx]
+      const changed = !prev || !shallowDepsEqual(prev.deps, deps)
+      stagedLayoutEffects[idx] = { create, deps, cleanup: prev?.cleanup, pending: changed }
+    },
+    useEffect(create, deps) {
+      const idx = hookIndex++
+      const prev = committedEffects[idx]
+      const changed = !prev || !shallowDepsEqual(prev.deps, deps)
+      stagedEffects[idx] = { create, deps, cleanup: prev?.cleanup, pending: changed }
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      const idx = hookIndex++
+      const value = getSnapshot()
+      const prev = committedEffects[idx]
+      states[idx] = value
+      const storeSlot = idx
+      const subChanged = !prev || prev.subscribe !== subscribe
+      stagedEffects[idx] = {
+        subscribe,
+        pending: subChanged,
+        cleanup: prev?.cleanup,
+        create: () =>
+          subscribe(() => {
+            const nextVal = getSnapshot()
+            if (!Object.is(states[storeSlot], nextVal)) {
+              states[storeSlot] = nextVal
+              if (mounted) rerenderScheduled = true
+            }
+          }),
+      }
+      return states[idx]
+    },
+  }
+
+  function flushList(list) {
+    for (let idx = 0; idx < list.length; idx += 1) {
+      const effect = list[idx]
+      if (effect?.pending) {
+        effect.pending = false
+        if (typeof effect.cleanup === "function") effect.cleanup()
+        effect.cleanup = effect.create()
+      }
+    }
+  }
+
+  function render(props = currentProps) {
+    currentProps = props
+    const prevDispatcher = internals.H
+    internals.H = dispatcher
+    try {
+      let guard = 0
+      do {
+        rerenderScheduled = false
+        hookIndex = 0
+        stagedLayoutEffects = []
+        stagedEffects = []
+        latestResult = renderHook(currentProps)
+        for (let idx = 0; idx < stagedLayoutEffects.length; idx += 1) {
+          committedLayoutEffects[idx] = stagedLayoutEffects[idx]
+        }
+        for (let idx = 0; idx < stagedEffects.length; idx += 1) {
+          committedEffects[idx] = stagedEffects[idx]
+        }
+        flushList(committedLayoutEffects)
+        flushList(committedEffects)
+        guard += 1
+        if (guard > 25) throw new Error("Too many render updates")
+      } while (rerenderScheduled)
+    } finally {
+      internals.H = prevDispatcher
+    }
+    return latestResult
+  }
+
+  function unmount() {
+    mounted = false
+    for (const effect of committedLayoutEffects) {
+      if (typeof effect?.cleanup === "function") effect.cleanup()
+    }
+    for (const effect of committedEffects) {
+      if (typeof effect?.cleanup === "function") effect.cleanup()
+    }
+  }
+
+  return {
+    render,
+    rerender() {
+      return rerenderScheduled ? render(currentProps) : latestResult
+    },
+    unmount,
+  }
+}
+
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+const flushMicrotasks = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 test("transactionsPath formats single and multiple card IDs with optional date bounds", () => {
   assert.equal(
@@ -401,4 +568,390 @@ test("snapshot epoch monotonicity rejects pre-mutation recovery GETs and accepts
     }),
     false,
   )
+})
+
+test("shouldAwaitErrorRecovery and shouldRetryRecoveryGet enforce 409 background mode and bounded retry eligibility", () => {
+  assert.equal(shouldAwaitErrorRecovery({ recoverOnError: true, status: 500 }), true)
+  assert.equal(shouldAwaitErrorRecovery({ recoverOnError: true, status: 409 }), false)
+  assert.equal(shouldAwaitErrorRecovery({ recoverOnError: false, status: 500 }), false)
+
+  assert.equal(
+    shouldRetryRecoveryGet({
+      mounted: true,
+      mutationAborted: false,
+      sameUser: true,
+      visible: true,
+      attemptAborted: false,
+      attemptOk: false,
+      attemptGen: 4,
+      activeGen: 4,
+      startedAtEpoch: 2,
+      latestSnapshotEpoch: 2,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldRetryRecoveryGet({
+      mounted: false,
+      attemptGen: 4,
+      activeGen: 4,
+      startedAtEpoch: 2,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldRetryRecoveryGet({
+      mutationAborted: true,
+      attemptGen: 4,
+      activeGen: 4,
+      startedAtEpoch: 2,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldRetryRecoveryGet({
+      visible: false,
+      attemptGen: 4,
+      activeGen: 4,
+      startedAtEpoch: 2,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldRetryRecoveryGet({
+      attemptAborted: true,
+      attemptGen: 4,
+      activeGen: 4,
+      startedAtEpoch: 2,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldRetryRecoveryGet({
+      attemptGen: 3,
+      activeGen: 4,
+      startedAtEpoch: 2,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldRetryRecoveryGet({
+      attemptGen: 4,
+      activeGen: 4,
+      startedAtEpoch: 1,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+})
+
+test("same-route 409 mutation error triggers background revalidation when visible and defers when hidden", async () => {
+  const getCalls = []
+  const hook = mountHook(({ route, visible }) =>
+    useCardsWorkspace({
+      route,
+      visible,
+      userId: 1,
+      fetchOverview: (signal) => {
+        const req = deferred()
+        getCalls.push({ signal, req })
+        return req.promise
+      },
+    }),
+  )
+
+  const snap0 = { issuers: [], connections: [{ issuer: "0304" }], cards: [{ id: 1, registered: false }] }
+  const snap1 = { issuers: [], connections: [{ issuer: "0304" }], cards: [{ id: 1, registered: true }] }
+  const snap2 = { issuers: [], connections: [{ issuer: "0304" }], cards: [{ id: 1, registered: false }] }
+
+  hook.render({ route: "/cards/connect", visible: true })
+  assert.equal(getCalls.length, 1)
+  getCalls[0].req.resolve(snap0)
+  await flushMicrotasks()
+  let state = hook.rerender()
+  assert.equal(state.overview, snap0)
+
+  // Visible same-route 409: rethrows immediately WITHOUT freshOverview while starting background GET
+  const conflictErr = Object.assign(new Error("이미 등록된 카드예요."), { status: 409 })
+  await assert.rejects(
+    () => state.runMutation(() => Promise.reject(conflictErr)),
+    (err) => err === conflictErr && err.freshOverview === undefined,
+  )
+  assert.equal(getCalls.length, 2)
+  assert.equal(getCalls[1].signal.aborted, false)
+
+  getCalls[1].req.resolve(snap1)
+  await flushMicrotasks()
+  state = hook.rerender()
+  assert.equal(state.overview, snap1)
+  assert.equal(state.isDeferredRevalidate(), false)
+
+  // Hidden same-route 409: skips GET while hidden and marks deferred revalidation until visible again
+  state = hook.render({ route: "/cards/connect", visible: false })
+  await assert.rejects(
+    () => state.runMutation(() => Promise.reject(conflictErr)),
+    (err) => err === conflictErr,
+  )
+  assert.equal(getCalls.length, 2)
+  assert.equal(state.isDeferredRevalidate(), true)
+
+  state = hook.render({ route: "/cards/connect", visible: true })
+  assert.equal(getCalls.length, 3)
+  assert.equal(state.isDeferredRevalidate(), false)
+  getCalls[2].req.resolve(snap2)
+  await flushMicrotasks()
+  state = hook.rerender()
+  assert.equal(state.overview, snap2)
+
+  hook.unmount()
+})
+
+test("failed recovery GET triggers one bounded fallback, surfaces refreshError if cached view stays stale, and retries cleanly", async () => {
+  const getCalls = []
+  const hook = mountHook(({ route, visible }) =>
+    useCardsWorkspace({
+      route,
+      visible,
+      userId: 1,
+      fetchOverview: (signal) => {
+        const req = deferred()
+        getCalls.push({ signal, req })
+        return req.promise
+      },
+    }),
+  )
+
+  const snap0 = { issuers: [], connections: [], cards: [{ id: 1, registered: false }] }
+  const snap1 = { issuers: [], connections: [{ issuer: "0304" }], cards: [{ id: 1, registered: true }] }
+  const snap2 = { issuers: [], connections: [{ issuer: "0304" }], cards: [{ id: 1, registered: false }] }
+
+  hook.render({ route: "/cards/connect", visible: true })
+  getCalls[0].req.resolve(snap0)
+  await flushMicrotasks()
+  let state = hook.rerender()
+
+  // Start mutation on /cards/connect, navigate to /cards (destination GET #1 starts), then fail mutation ->
+  // recovery GET #2 aborts destination GET #1; recovery GET #2 fails -> ONE bounded fallback GET #3 rescues destination.
+  const m1 = deferred()
+  const m1Promise = state.runMutation(() => m1.promise)
+
+  state = hook.render({ route: "/cards", visible: true })
+  assert.equal(getCalls.length, 2)
+  assert.equal(getCalls[1].signal.aborted, false)
+
+  const mutationErr = Object.assign(new Error("연결 확인 실패"), { status: 500 })
+  m1.reject(mutationErr)
+  await flushMicrotasks()
+
+  // Recovery GET started and aborted destination GET
+  assert.equal(getCalls.length, 3)
+  assert.equal(getCalls[1].signal.aborted, true)
+
+  // Recovery GET fails transiently -> single bounded fallback GET starts
+  getCalls[2].req.reject(Object.assign(new Error("일시적 GET 오류"), { status: 503 }))
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 4)
+
+  // Fallback succeeds -> destination refreshed and issue.freshOverview populated
+  getCalls[3].req.resolve(snap1)
+  await assert.rejects(
+    () => m1Promise,
+    (err) => err === mutationErr && err.freshOverview === snap1,
+  )
+  state = hook.rerender()
+  assert.equal(state.overview, snap1)
+  assert.equal(state.refreshError, "")
+  assert.equal(state.isDeferredRevalidate(), false)
+
+  // Second failure where BOTH recovery GET and bounded fallback fail -> stops after 1 retry, surfaces refreshError & defers
+  const m2Err = Object.assign(new Error("저장 실패"), { status: 500 })
+  const m2Promise = state.runMutation(() => Promise.reject(m2Err))
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 5)
+
+  getCalls[4].req.reject(Object.assign(new Error("첫 번째 실패"), { status: 502 }))
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 6)
+
+  getCalls[5].req.reject(Object.assign(new Error("조회 일시 오류"), { status: 503 }))
+  await assert.rejects(
+    () => m2Promise,
+    (err) => err === m2Err && err.freshOverview === undefined,
+  )
+  assert.equal(getCalls.length, 6)
+  state = hook.rerender()
+  assert.equal(state.overview, snap1)
+  assert.equal(state.refreshError, "조회 일시 오류")
+  assert.equal(state.isDeferredRevalidate(), true)
+
+  // Clicking "다시 시도" -> loadOverview(false) clears refreshError and refreshes overview
+  const retryPromise = state.loadOverview(false)
+  state = hook.rerender()
+  assert.equal(state.refreshError, "")
+  assert.equal(getCalls.length, 7)
+  getCalls[6].req.resolve(snap2)
+  const retryResult = await retryPromise
+  assert.deepEqual(retryResult, { ok: true, aborted: false, overview: snap2 })
+  state = hook.rerender()
+  assert.equal(state.overview, snap2)
+  assert.equal(state.refreshError, "")
+  assert.equal(state.isDeferredRevalidate(), false)
+
+  hook.unmount()
+})
+
+test("aborted, superseded, or unmounted recovery GET does not retry and never overwrites newer mutation snapshots", async () => {
+  const getCalls = []
+  const hook = mountHook(({ route, visible }) =>
+    useCardsWorkspace({
+      route,
+      visible,
+      userId: 1,
+      fetchOverview: (signal) => {
+        const req = deferred()
+        getCalls.push({ signal, req })
+        return req.promise
+      },
+    }),
+  )
+
+  const snap0 = { issuers: [], connections: [], cards: [{ id: 1, registered: false }] }
+  const m2Snap = { issuers: [], connections: [{ issuer: "0304" }], cards: [{ id: 1, registered: true }] }
+
+  hook.render({ route: "/cards/connect", visible: true })
+  getCalls[0].req.resolve(snap0)
+  await flushMicrotasks()
+  let state = hook.rerender()
+
+  // 1. Superseded by a newer mutation snapshot: recovery GET must abort, NOT retry, and NEVER overwrite m2Snap
+  const m1 = deferred()
+  const m2 = deferred()
+  const m1Promise = state.runMutation(() => m1.promise)
+  const m2Promise = state.runMutation(() => m2.promise)
+
+  m1.reject(Object.assign(new Error("M1 실패"), { status: 500 }))
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 2)
+  const recovery1 = getCalls[1]
+
+  m2.resolve(m2Snap)
+  await m2Promise
+  assert.equal(recovery1.signal.aborted, true)
+
+  // Even if recovery1 rejects with a non-abort error (ignoring AbortSignal), NO fallback GET runs and no refreshError appears
+  recovery1.req.reject(Object.assign(new Error("늦은 500"), { status: 500 }))
+  await assert.rejects(() => m1Promise, (err) => err.message === "M1 실패")
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 2)
+  state = hook.rerender()
+  assert.equal(state.overview, m2Snap)
+  assert.equal(state.refreshError, "")
+
+  // 2. Superseded by newer route navigation GET: aborted recovery GET must NOT start a fallback
+  const m3 = deferred()
+  const m3Promise = state.runMutation(() => m3.promise)
+  m3.reject(Object.assign(new Error("M3 실패"), { status: 500 }))
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 3)
+  const recovery2 = getCalls[2]
+
+  state = hook.render({ route: "/cards/issuer/0304", visible: true })
+  assert.equal(recovery2.signal.aborted, true)
+  assert.equal(getCalls.length, 4)
+
+  recovery2.req.reject(Object.assign(new Error("늦은 500"), { status: 500 }))
+  await assert.rejects(() => m3Promise, (err) => err.message === "M3 실패")
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 4)
+
+  getCalls[3].req.resolve(m2Snap)
+  await flushMicrotasks()
+  state = hook.rerender()
+
+  // 3. Unmount while recovery GET is in flight: must abort and NEVER issue fallback GET
+  const m4 = deferred()
+  const m4Promise = state.runMutation(() => m4.promise)
+  m4.reject(Object.assign(new Error("M4 실패"), { status: 500 }))
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 5)
+  const recovery3 = getCalls[4]
+
+  hook.unmount()
+  assert.equal(recovery3.signal.aborted, true)
+  recovery3.req.reject(Object.assign(new Error("언마운트 후 오류"), { status: 500 }))
+  await assert.rejects(() => m4Promise, (err) => err.message === "M4 실패")
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 5)
+})
+
+test("late-resolving fallback GET cannot overwrite a newer committed mutation snapshot and recoverOnError=false still revalidates", async () => {
+  const getCalls = []
+  const hook = mountHook(({ route, visible }) =>
+    useCardsWorkspace({
+      route,
+      visible,
+      userId: 1,
+      fetchOverview: (signal) => {
+        const req = deferred()
+        getCalls.push({ signal, req })
+        return req.promise
+      },
+    }),
+  )
+
+  const snap0 = { issuers: [], connections: [], cards: [{ id: 1, registered: false }] }
+  const staleSnap = { issuers: [], connections: [], cards: [{ id: 1, registered: false, stale: true }] }
+  const newerSnap = { issuers: [], connections: [{ issuer: "0304" }], cards: [{ id: 1, registered: true }] }
+  const post409Snap = { issuers: [], connections: [{ issuer: "0304" }], cards: [{ id: 1, registered: true, synced: 2 }] }
+
+  hook.render({ route: "/cards/1", visible: true })
+  getCalls[0].req.resolve(snap0)
+  await flushMicrotasks()
+  let state = hook.rerender()
+
+  // M1 fails -> recovery GET fails -> fallback GET starts; M2 commits newerSnap while fallback GET is in flight ->
+  // even if fallback GET resolves late ignoring AbortSignal, newerSnap is preserved!
+  const m1 = deferred()
+  const m2 = deferred()
+  const m1Promise = state.runMutation(() => m1.promise)
+  const m2Promise = state.runMutation(() => m2.promise)
+
+  m1.reject(Object.assign(new Error("M1 오류"), { status: 500 }))
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 2)
+
+  getCalls[1].req.reject(Object.assign(new Error("첫 GET 실패"), { status: 502 }))
+  await flushMicrotasks()
+  assert.equal(getCalls.length, 3)
+  const fallbackGet = getCalls[2]
+
+  m2.resolve(newerSnap)
+  await m2Promise
+  assert.equal(fallbackGet.signal.aborted, true)
+
+  fallbackGet.req.resolve(staleSnap)
+  await assert.rejects(() => m1Promise, (err) => err.message === "M1 오류")
+  await flushMicrotasks()
+  state = hook.rerender()
+  assert.equal(state.overview, newerSnap)
+  assert.equal(state.refreshError, "")
+
+  // recoverOnError: false (e.g. CardDetail) still rethrows immediately AND triggers background revalidation
+  const detailErr = Object.assign(new Error("카드 등록 오류"), { status: 500 })
+  await assert.rejects(
+    () => state.runMutation(() => Promise.reject(detailErr), { recoverOnError: false }),
+    (err) => err === detailErr && err.freshOverview === undefined,
+  )
+  assert.equal(getCalls.length, 4)
+  getCalls[3].req.resolve(post409Snap)
+  await flushMicrotasks()
+  state = hook.rerender()
+  assert.equal(state.overview, post409Snap)
+
+  hook.unmount()
 })

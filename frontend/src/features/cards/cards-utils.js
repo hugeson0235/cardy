@@ -1,4 +1,8 @@
-import { useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { request } from "../../core/client.js"
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
+const defaultFetchOverview = (signal) => request("/cards", { signal })
 
 export const PRIMARY_ISSUERS = ["0304", "0303", "0306"]
 
@@ -218,6 +222,35 @@ export function shouldAcceptMutationSnapshot({
   return mutationEpoch >= latestSnapshotEpoch
 }
 
+/**
+ * Determine whether a failed mutation should await recovery overview before rethrowing.
+ * HTTP 409 conflicts skip awaited recovery and revalidate in the background instead.
+ */
+export function shouldAwaitErrorRecovery({ recoverOnError = true, status } = {}) {
+  return Boolean(recoverOnError && status !== 409)
+}
+
+/**
+ * Determine whether a failed recovery GET may issue a single bounded fallback GET.
+ */
+export function shouldRetryRecoveryGet({
+  mounted = true,
+  mutationAborted = false,
+  sameUser = true,
+  visible = true,
+  attemptAborted = false,
+  attemptOk = false,
+  attemptGen,
+  activeGen,
+  startedAtEpoch = 0,
+  latestSnapshotEpoch = 0,
+}) {
+  if (!mounted || mutationAborted || !sameUser || !visible) return false
+  if (attemptOk || attemptAborted) return false
+  if (attemptGen !== activeGen) return false
+  return startedAtEpoch >= latestSnapshotEpoch
+}
+
 function subscribeVisibility(callback) {
   if (typeof document === "undefined") return () => {}
   document.addEventListener("visibilitychange", callback)
@@ -237,4 +270,371 @@ function getVisibilityServerSnapshot() {
  */
 export function useDocumentVisible() {
   return useSyncExternalStore(subscribeVisibility, getVisibilitySnapshot, getVisibilityServerSnapshot)
+}
+
+/**
+ * Manage serialized `/cards` overview loading, visibility-gated revalidation, and monotonic mutation epochs.
+ */
+export function useCardsWorkspace({
+  route = "/cards",
+  search = "",
+  userId = "",
+  visible,
+  fetchOverview = defaultFetchOverview,
+} = {}) {
+  const docVisibleFromStore = useDocumentVisible()
+  const docVisible = visible ?? docVisibleFromStore
+  const normalizedUserId = userId ?? ""
+  const routeKey = cardsRouteKey(route, search)
+
+  const [overview, setOverview] = useState(null)
+  const [error, setError] = useState("")
+  const [refreshError, setRefreshError] = useState("")
+
+  const mountedRef = useRef(true)
+  const overviewControllerRef = useRef(null)
+  const mutationControllersRef = useRef(new Set())
+  const overviewGenRef = useRef(0)
+  const mutationEpochRef = useRef(0)
+  const latestSnapshotEpochRef = useRef(0)
+  const activeUserIdRef = useRef(normalizedUserId)
+  const prevUserIdRef = useRef(normalizedUserId)
+  const activeRouteKeyRef = useRef(routeKey)
+  const docVisibleRef = useRef(docVisible)
+  const overviewRef = useRef(null)
+  const deferredRevalidateRef = useRef(false)
+  const fetchOverviewRef = useRef(fetchOverview)
+
+  useIsomorphicLayoutEffect(() => {
+    overviewRef.current = overview
+  }, [overview])
+
+  useIsomorphicLayoutEffect(() => {
+    activeUserIdRef.current = normalizedUserId
+  }, [normalizedUserId])
+
+  useIsomorphicLayoutEffect(() => {
+    activeRouteKeyRef.current = routeKey
+  }, [routeKey])
+
+  useIsomorphicLayoutEffect(() => {
+    docVisibleRef.current = docVisible
+  }, [docVisible])
+
+  useIsomorphicLayoutEffect(() => {
+    fetchOverviewRef.current = fetchOverview
+  }, [fetchOverview])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      overviewGenRef.current += 1
+      overviewControllerRef.current?.abort()
+      overviewControllerRef.current = null
+      for (const controller of mutationControllersRef.current) {
+        controller.abort()
+      }
+      mutationControllersRef.current.clear()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (prevUserIdRef.current === normalizedUserId) return
+    prevUserIdRef.current = normalizedUserId
+    activeUserIdRef.current = normalizedUserId
+    overviewGenRef.current += 1
+    overviewControllerRef.current?.abort()
+    overviewControllerRef.current = null
+    for (const controller of mutationControllersRef.current) {
+      controller.abort()
+    }
+    mutationControllersRef.current.clear()
+    mutationEpochRef.current += 1
+    latestSnapshotEpochRef.current = mutationEpochRef.current
+    deferredRevalidateRef.current = false
+    overviewRef.current = null
+    setOverview(null)
+    setError("")
+    setRefreshError("")
+  }, [normalizedUserId])
+
+  const loadOverview = useCallback((blocking = false, { surfaceError = true } = {}) => {
+    if (!mountedRef.current) {
+      return Promise.resolve({ ok: false, aborted: true, overview: null })
+    }
+
+    overviewControllerRef.current?.abort()
+    const controller = new AbortController()
+    overviewControllerRef.current = controller
+    const gen = (overviewGenRef.current += 1)
+    const startedAtEpoch = latestSnapshotEpochRef.current
+    const expectedUserId = activeUserIdRef.current
+    deferredRevalidateRef.current = false
+
+    if (blocking || !overviewRef.current) {
+      setError("")
+    }
+    setRefreshError("")
+
+    let requestPromise
+    try {
+      requestPromise = Promise.resolve(fetchOverviewRef.current(controller.signal))
+    } catch (syncIssue) {
+      requestPromise = Promise.reject(syncIssue)
+    }
+
+    return requestPromise
+      .then((nextOverview) => {
+        if (
+          !shouldAcceptGetSnapshot({
+            aborted: controller.signal.aborted,
+            mounted: mountedRef.current,
+            sameUser: activeUserIdRef.current === expectedUserId,
+            requestGen: gen,
+            activeGen: overviewGenRef.current,
+            startedAtEpoch,
+            latestSnapshotEpoch: latestSnapshotEpochRef.current,
+          })
+        ) {
+          return { ok: false, aborted: true, overview: null }
+        }
+        overviewRef.current = nextOverview
+        setError("")
+        setRefreshError("")
+        setOverview(nextOverview)
+        return { ok: true, aborted: false, overview: nextOverview }
+      })
+      .catch((issue) => {
+        if (
+          !shouldAcceptGetSnapshot({
+            aborted: controller.signal.aborted || issue?.name === "AbortError",
+            mounted: mountedRef.current,
+            sameUser: activeUserIdRef.current === expectedUserId,
+            requestGen: gen,
+            activeGen: overviewGenRef.current,
+            startedAtEpoch,
+            latestSnapshotEpoch: latestSnapshotEpochRef.current,
+          })
+        ) {
+          return { ok: false, aborted: true, overview: null }
+        }
+        const message = issue?.message || "카드 정보를 새로 불러오지 못했어요. 다시 시도해 주세요."
+        if (!overviewRef.current) {
+          if (surfaceError) setError(message)
+        } else if (surfaceError) {
+          setRefreshError(message)
+          deferredRevalidateRef.current = true
+        }
+        return { ok: false, aborted: false, error: issue, overview: null }
+      })
+      .finally(() => {
+        if (overviewControllerRef.current === controller) {
+          overviewControllerRef.current = null
+        }
+      })
+  }, [])
+
+  useEffect(() => {
+    if (!docVisible) {
+      overviewGenRef.current += 1
+      overviewControllerRef.current?.abort()
+      overviewControllerRef.current = null
+      return undefined
+    }
+    loadOverview(!overviewRef.current)
+    return () => {
+      overviewGenRef.current += 1
+      overviewControllerRef.current?.abort()
+      overviewControllerRef.current = null
+    }
+  }, [docVisible, routeKey, normalizedUserId, loadOverview])
+
+  const commitSnapshot = useCallback(
+    (nextOverview, mutationEpoch = null, expectedUserId = activeUserIdRef.current) => {
+      if (
+        mutationEpoch !== null &&
+        !shouldAcceptMutationSnapshot({
+          mounted: mountedRef.current,
+          sameUser: activeUserIdRef.current === expectedUserId,
+          mutationEpoch,
+          latestSnapshotEpoch: latestSnapshotEpochRef.current,
+        })
+      ) {
+        return false
+      }
+      if (mutationEpoch !== null) {
+        latestSnapshotEpochRef.current = mutationEpoch
+      }
+      overviewGenRef.current += 1
+      overviewControllerRef.current?.abort()
+      overviewControllerRef.current = null
+      deferredRevalidateRef.current = false
+      overviewRef.current = nextOverview
+      setError("")
+      setRefreshError("")
+      setOverview(nextOverview)
+      return true
+    },
+    [],
+  )
+
+  const updateOverview = useCallback(
+    (nextOverview) => {
+      commitSnapshot(nextOverview, (mutationEpochRef.current += 1))
+    },
+    [commitSnapshot],
+  )
+
+  const revalidateOverview = useCallback(
+    async ({ mutationSignal, expectedUserId }) => {
+      if (
+        !mountedRef.current ||
+        mutationSignal?.aborted ||
+        activeUserIdRef.current !== expectedUserId
+      ) {
+        return null
+      }
+      if (!docVisibleRef.current) {
+        deferredRevalidateRef.current = true
+        return null
+      }
+
+      const attemptEpoch = latestSnapshotEpochRef.current
+      const firstPromise = loadOverview(false, { surfaceError: false })
+      const attemptGen = overviewGenRef.current
+      const firstAttempt = await firstPromise
+
+      if (firstAttempt.ok) return firstAttempt.overview
+      if (
+        !mountedRef.current ||
+        mutationSignal?.aborted ||
+        activeUserIdRef.current !== expectedUserId
+      ) {
+        return null
+      }
+      if (!docVisibleRef.current) {
+        deferredRevalidateRef.current = true
+        return null
+      }
+      if (
+        !shouldRetryRecoveryGet({
+          mounted: mountedRef.current,
+          mutationAborted: Boolean(mutationSignal?.aborted),
+          sameUser: activeUserIdRef.current === expectedUserId,
+          visible: docVisibleRef.current,
+          attemptAborted: firstAttempt.aborted,
+          attemptOk: firstAttempt.ok,
+          attemptGen,
+          activeGen: overviewGenRef.current,
+          startedAtEpoch: attemptEpoch,
+          latestSnapshotEpoch: latestSnapshotEpochRef.current,
+        })
+      ) {
+        return null
+      }
+
+      const fallbackAttempt = await loadOverview(false, { surfaceError: true })
+      return fallbackAttempt.ok ? fallbackAttempt.overview : null
+    },
+    [loadOverview],
+  )
+
+  const runMutation = useCallback(
+    async (operation, { recoverOnError = true } = {}) => {
+      const controller = new AbortController()
+      mutationControllersRef.current.add(controller)
+      const expectedUserId = activeUserIdRef.current
+      const startedRouteKey = activeRouteKeyRef.current
+      const mutationEpoch = (mutationEpochRef.current += 1)
+
+      try {
+        const result = await operation(controller.signal)
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          activeUserIdRef.current !== expectedUserId
+        ) {
+          const aborted = new Error("Aborted")
+          aborted.name = "AbortError"
+          throw aborted
+        }
+        const hasOverview = Boolean(
+          result &&
+            typeof result === "object" &&
+            Array.isArray(result.cards) &&
+            Array.isArray(result.connections),
+        )
+        let staleMutationSnapshot = false
+        if (hasOverview) {
+          const accepted = commitSnapshot(result, mutationEpoch, expectedUserId)
+          if (!accepted) staleMutationSnapshot = true
+        }
+        const followUp = resolveMutationFollowUp({
+          routeChanged: activeRouteKeyRef.current !== startedRouteKey,
+          hasOverviewResult: hasOverview,
+          staleMutationSnapshot,
+          hadError: false,
+          visible: docVisibleRef.current,
+        })
+        if (followUp === "revalidate") {
+          void revalidateOverview({
+            mutationSignal: controller.signal,
+            expectedUserId,
+          })
+        } else if (followUp === "defer") {
+          deferredRevalidateRef.current = true
+        }
+        return result
+      } catch (issue) {
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          activeUserIdRef.current !== expectedUserId ||
+          issue?.name === "AbortError"
+        ) {
+          throw issue
+        }
+        const routeChanged = activeRouteKeyRef.current !== startedRouteKey
+        let freshOverview = null
+        const followUp = resolveMutationFollowUp({
+          routeChanged,
+          hasOverviewResult: false,
+          hadError: true,
+          visible: docVisibleRef.current,
+        })
+        if (followUp === "revalidate") {
+          const revalidation = revalidateOverview({
+            mutationSignal: controller.signal,
+            expectedUserId,
+          })
+          if (shouldAwaitErrorRecovery({ recoverOnError, status: issue?.status })) {
+            freshOverview = await revalidation
+          }
+        } else if (followUp === "defer") {
+          deferredRevalidateRef.current = true
+        }
+        if (freshOverview && issue && typeof issue === "object") {
+          issue.freshOverview = freshOverview
+        }
+        throw issue
+      } finally {
+        mutationControllersRef.current.delete(controller)
+      }
+    },
+    [commitSnapshot, revalidateOverview],
+  )
+
+  const isDeferredRevalidate = useCallback(() => deferredRevalidateRef.current, [])
+
+  return {
+    routeKey,
+    overview,
+    error,
+    refreshError,
+    loadOverview,
+    updateOverview,
+    runMutation,
+    isDeferredRevalidate,
+  }
 }

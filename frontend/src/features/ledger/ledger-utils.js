@@ -131,6 +131,26 @@ export function hasMatchingDetail({ detail, detailPath, transactionId }) {
   return Boolean(row && String(row.id) === String(transactionId))
 }
 
+export const IMPACT_TOKEN_TTL_MS = 5 * 60 * 1000
+export const IMPACT_TTL_SAFETY_BUFFER_MS = 10 * 1000
+
+/**
+ * Compute the client confirmation deadline from request start time (or an earlier server expiry) minus safety skew buffer.
+ */
+export function computeImpactExpiresAt({
+  requestedAt,
+  impactTtlMs = IMPACT_TOKEN_TTL_MS,
+  safetyBufferMs = IMPACT_TTL_SAFETY_BUFFER_MS,
+  serverExpiresAt = null,
+}) {
+  const effectiveBuffer = Math.min(Math.max(0, safetyBufferMs), Math.floor(Math.max(0, impactTtlMs) / 2))
+  const localDeadline = requestedAt + Math.max(0, impactTtlMs - effectiveBuffer)
+  if (typeof serverExpiresAt === "number" && Number.isFinite(serverExpiresAt)) {
+    return Math.min(serverExpiresAt - effectiveBuffer, localDeadline)
+  }
+  return localDeadline
+}
+
 /**
  * Return whether a stored sharing-impact confirmation token is currently non-expired and not refreshing.
  */
@@ -141,14 +161,53 @@ export function isImpactTokenValid(impact, now, busy = "") {
 }
 
 /**
- * Determine whether pending keyboard focus restoration after a sort action should wait, focus, or clear.
+ * Determine whether pending keyboard focus restoration after a sort action should wait, focus, fallback, or clear.
  */
-export function resolveSortFocusAction({ isLive, pendingSortFocus, view, sort, readyData, hasError, transactionId }) {
+export function resolveSortFocusAction({
+  isLive,
+  pendingSortFocus,
+  view,
+  sort,
+  day = "",
+  month = "",
+  groupId = null,
+  query = "",
+  personOrCard = "",
+  cardIds = "",
+  selectedCurrency = "",
+  readyData,
+  hasError,
+  transactionId,
+}) {
   if (!pendingSortFocus) return "idle"
-  if (pendingSortFocus.view !== view || transactionId) return "clear"
+  const sameContext =
+    pendingSortFocus.view === view &&
+    (pendingSortFocus.day ?? "") === (day ?? "") &&
+    (pendingSortFocus.month ?? "") === (month ?? "") &&
+    (pendingSortFocus.groupId ?? null) === (groupId ?? null) &&
+    (pendingSortFocus.query ?? "") === (query ?? "") &&
+    (pendingSortFocus.personOrCard ?? "") === (personOrCard ?? "") &&
+    (pendingSortFocus.cardIds ?? "") === (cardIds ?? "") &&
+    (pendingSortFocus.selectedCurrency ?? "") === (selectedCurrency ?? "")
+  if (!sameContext || transactionId) return "clear"
   if (sort !== pendingSortFocus.sort && sort !== pendingSortFocus.fromSort) return "clear"
   if (!isLive || sort !== pendingSortFocus.sort) return "wait"
-  if (hasError) return "clear"
+  if (hasError) return "focus-fallback"
   if (!readyData) return "wait"
   return "focus"
+}
+
+/**
+ * Return true only when activeElement is dropped/neutral or on a sort column button so restoring focus never steals focus.
+ */
+export function canSafelyRestoreSortFocus(
+  activeElement,
+  workspaceElement,
+  doc = typeof document === "undefined" ? null : document,
+) {
+  if (!activeElement) return true
+  if (doc && (activeElement === doc.body || activeElement === doc.documentElement)) return true
+  if (workspaceElement && activeElement === workspaceElement) return true
+  if (typeof activeElement.closest === "function" && activeElement.closest("[data-sort-column]")) return true
+  return false
 }

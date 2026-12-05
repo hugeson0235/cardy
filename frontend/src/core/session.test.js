@@ -461,3 +461,50 @@ test("useApiQuery ignores uncommitted concurrent renders when deciding whether t
 
   hook.unmount()
 })
+
+test("useApiQuery clears cached target data on A -> B -> A rapid route round trip even when keepData stays true", async (t) => {
+  const originalFetch = globalThis.fetch
+  const pending = []
+  globalThis.fetch = (_url, init) => {
+    const req = deferred()
+    pending.push({ req, signal: init?.signal })
+    return req.promise
+  }
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const hook = mountHook(({ path, revision, enabled, keepData }) =>
+    useApiQuery(path, revision, { enabled, keepData }),
+  )
+
+  // 1. Load detail A
+  hook.render({ path: "/dashboard/personal/transactions/101", revision: 0, enabled: true, keepData: true })
+  pending[0].req.resolve(jsonResponse({ transaction: { id: 101, merchant: "A" } }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const loadedA = hook.rerenderIfNeeded()
+  assert.equal(loadedA.data?.transaction?.id, 101)
+  assert.equal(loadedA.loading, false)
+
+  // 2. Switch to detail B (keepData stays true) -> A must be cleared immediately
+  const loadingB = hook.render({ path: "/dashboard/personal/transactions/102", revision: 0, enabled: true, keepData: true })
+  assert.equal(loadingB.data, null)
+  assert.equal(loadingB.loading, true)
+  assert.equal(pending.length, 2)
+
+  // 3. Before B resolves, switch back to A -> must NOT resurrect cached A while new A request is pending
+  const reloadingA = hook.render({ path: "/dashboard/personal/transactions/101", revision: 0, enabled: true, keepData: true })
+  assert.equal(reloadingA.data, null)
+  assert.equal(reloadingA.loading, true)
+  assert.equal(pending[1].signal.aborted, true)
+  assert.equal(pending.length, 3)
+
+  // 4. Fresh A resolves
+  pending[2].req.resolve(jsonResponse({ transaction: { id: 101, merchant: "A-fresh" } }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const freshA = hook.rerenderIfNeeded()
+  assert.equal(freshA.data?.transaction?.merchant, "A-fresh")
+  assert.equal(freshA.loading, false)
+
+  hook.unmount()
+})

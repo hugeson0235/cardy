@@ -20,7 +20,13 @@ import { MemberTotals, memberName } from "./MemberTotals.jsx"
 import { RecentTransactions } from "./RecentTransactions.jsx"
 import { TransactionInspector } from "./TransactionInspector.jsx"
 import { TransactionsTable } from "./TransactionsTable.jsx"
-import { buildLedgerRequestParams, hasMatchingDetail, resolveSortFocusAction, shouldKeepDetailData } from "./ledger-utils.js"
+import {
+  buildLedgerRequestParams,
+  canSafelyRestoreSortFocus,
+  hasMatchingDetail,
+  resolveSortFocusAction,
+  shouldKeepDetailData,
+} from "./ledger-utils.js"
 
 const VIEWS = [
   { id: "stats", label: "통계" },
@@ -343,6 +349,13 @@ export default function Dashboard({
       pendingSortFocus,
       view,
       sort,
+      day,
+      month,
+      groupId: groupId ?? null,
+      query,
+      personOrCard,
+      cardIds,
+      selectedCurrency,
       readyData,
       hasError,
       transactionId,
@@ -351,13 +364,23 @@ export default function Dashboard({
       setPendingSortFocus(null)
       return undefined
     }
-    if (action !== "focus") return undefined
+    if (action !== "focus" && action !== "focus-fallback") return undefined
+    if (!canSafelyRestoreSortFocus(document.activeElement, workspaceRef.current)) {
+      setPendingSortFocus(null)
+      return undefined
+    }
     const column = pendingSortFocus.column
     const frame = requestAnimationFrame(() => {
-      if (!workspaceRef.current) return
-      const sortButton = [...workspaceRef.current.querySelectorAll(`[data-sort-column="${column}"]`)].find(
-        (item) => item.getClientRects().length > 0,
-      )
+      if (!workspaceRef.current || !canSafelyRestoreSortFocus(document.activeElement, workspaceRef.current)) {
+        setPendingSortFocus(null)
+        return
+      }
+      const sortButton =
+        action === "focus"
+          ? [...workspaceRef.current.querySelectorAll(`[data-sort-column="${column}"]`)].find(
+              (item) => item.getClientRects().length > 0,
+            )
+          : null
       const fallback =
         workspaceRef.current.querySelector(view === "calendar" ? "[data-day-result]" : "[data-transaction-result]") ??
         workspaceRef.current.querySelector("[data-result-heading]") ??
@@ -366,7 +389,24 @@ export default function Dashboard({
       setPendingSortFocus(null)
     })
     return () => cancelAnimationFrame(frame)
-  }, [isLive, pendingSortFocus, view, sort, calendarDetail, currentData, periodState.error, currentState.error, transactionId])
+  }, [
+    isLive,
+    pendingSortFocus,
+    view,
+    sort,
+    day,
+    month,
+    groupId,
+    query,
+    personOrCard,
+    cardIds,
+    selectedCurrency,
+    calendarDetail,
+    currentData,
+    periodState.error,
+    currentState.error,
+    transactionId,
+  ])
 
   useEffect(() => {
     if (!isLive || view !== "transactions" || !query) {
@@ -536,7 +576,19 @@ export default function Dashboard({
   const changeCurrency = (nextCurrency) => change({ currency: nextCurrency, offset: 0 })
   const handleSort = (nextSort, column) => {
     if (column) {
-      setPendingSortFocus({ column, fromSort: sort, sort: nextSort, view })
+      setPendingSortFocus({
+        column,
+        fromSort: sort,
+        sort: nextSort,
+        view,
+        day,
+        month,
+        groupId: groupId ?? null,
+        query,
+        personOrCard,
+        cardIds,
+        selectedCurrency,
+      })
     }
     change({ sort: nextSort, offset: 0 })
   }

@@ -6,12 +6,16 @@ import { Button } from "../../ui/Button.jsx"
 import { Drawer } from "../../ui/Dialogs.jsx"
 import { ProfileAvatar } from "../../ui/Feedback.jsx"
 import { ReviewStatusBadge } from "./RecentTransactions.jsx"
-import { isImpactTokenValid } from "./ledger-utils.js"
+import {
+  IMPACT_TOKEN_TTL_MS,
+  computeImpactExpiresAt,
+  isImpactTokenValid,
+} from "./ledger-utils.js"
 
 const CONTROL_FIELD_CLASS =
   "h-10 w-full rounded-[var(--radius-control)] border border-border-strong bg-surface px-3 text-sm text-ink transition-[border-color,background-color] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus:border-accent focus:outline-none disabled:bg-subtle disabled:text-ink-tertiary"
 
-export const IMPACT_TOKEN_TTL_MS = 5 * 60 * 1000
+export { IMPACT_TOKEN_TTL_MS }
 
 function SharingImpact({ impact }) {
   const headingRef = useRef(null)
@@ -339,6 +343,7 @@ export function TransactionInspector({
       setBusy("impact")
       setError("")
       const choice = { major_id: snapshot.major || null, minor_id: snapshot.minor || null }
+      const requestedAt = Date.now()
       try {
         const preview = await request(`${snapshot.base}/impact`, {
           method: "POST",
@@ -353,9 +358,10 @@ export function TransactionInspector({
           return
         }
         if (preview.confirmation_token) {
+          const serverExpiresAt = typeof preview.expires_at === "number" ? preview.expires_at * 1000 : null
           setImpact({
             ...preview,
-            expiresAt: Date.now() + impactTtlMs,
+            expiresAt: computeImpactExpiresAt({ requestedAt, impactTtlMs, serverExpiresAt }),
             focusKey: snapshot.focusKey,
           })
         } else {
@@ -413,6 +419,7 @@ export function TransactionInspector({
     try {
       if (!validImpact) {
         if (impact) setImpact(null)
+        const requestedAt = Date.now()
         const preview = await request(`${base}/impact`, {
           method: "POST",
           body: choice,
@@ -426,10 +433,11 @@ export function TransactionInspector({
           return
         }
         if (preview.confirmation_token) {
+          const serverExpiresAt = typeof preview.expires_at === "number" ? preview.expires_at * 1000 : null
           setPendingDisposition(disposition)
           setImpact({
             ...preview,
-            expiresAt: Date.now() + impactTtlMs,
+            expiresAt: computeImpactExpiresAt({ requestedAt, impactTtlMs, serverExpiresAt }),
             focusKey: (impactFocusSeqRef.current += 1),
           })
           return

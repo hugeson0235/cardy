@@ -60,20 +60,22 @@ function createInitialQueryState({ key, revision, method, bodyKey, enabled, keep
 }
 
 function syncQueryState(state, { key, revision, method, bodyKey, enabled, keepData }) {
-  const inputsChanged =
-    state.prevEnabled !== enabled ||
+  const targetChanged =
     state.prevKey !== key ||
-    state.prevRevision !== revision ||
     state.prevMethod !== method ||
     state.prevBodyKey !== bodyKey
+  const inputsChanged =
+    state.prevEnabled !== enabled ||
+    state.prevRevision !== revision ||
+    targetChanged
 
   if (inputsChanged) {
     const nextSessionId = state.sessionId + 1
-    if (!keepData) {
+    if (!keepData || targetChanged) {
       return {
         sessionId: nextSessionId,
         prevEnabled: enabled,
-        prevKeepData: false,
+        prevKeepData: keepData,
         prevKey: key,
         prevRevision: revision,
         prevMethod: method,

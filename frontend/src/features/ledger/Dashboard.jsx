@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ArrowRight, ChevronRight, CreditCard, List, RefreshCw, Search, SlidersHorizontal, Tags, X } from "lucide-react"
 import { currentMonth, dateLabel, formatNumber, request } from "../../core/client.js"
 import { ledgerFilters, ledgerQuery } from "../../core/ledger-filters.js"
@@ -20,7 +20,7 @@ import { MemberTotals, memberName } from "./MemberTotals.jsx"
 import { RecentTransactions } from "./RecentTransactions.jsx"
 import { TransactionInspector } from "./TransactionInspector.jsx"
 import { TransactionsTable } from "./TransactionsTable.jsx"
-import { buildLedgerRequestParams, shouldKeepDetailData } from "./ledger-utils.js"
+import { buildLedgerRequestParams, hasMatchingDetail, resolveSortFocusAction, shouldKeepDetailData } from "./ledger-utils.js"
 
 const VIEWS = [
   { id: "stats", label: "통계" },
@@ -121,6 +121,7 @@ export default function Dashboard({
   const [reviewSession, setReviewSession] = useState(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [focusResult, setFocusResult] = useState("")
+  const [pendingSortFocus, setPendingSortFocus] = useState(null)
 
   const workspaceRef = useRef(null)
   const searchInputRef = useRef(null)
@@ -225,14 +226,11 @@ export default function Dashboard({
       keepData: false,
     },
   )
-  const detail = useApiQuery(
-    transactionId ? `${endpoint}/transactions/${transactionId}` : "",
-    `${ledgerRevision}.${detailEpoch}`,
-    {
-      enabled: isLive && Boolean(transactionId),
-      keepData: shouldKeepDetailData({ active, transactionId }),
-    },
-  )
+  const detailPath = transactionId ? `${endpoint}/transactions/${transactionId}` : ""
+  const detail = useApiQuery(detailPath, `${ledgerRevision}.${detailEpoch}`, {
+    enabled: isLive && Boolean(transactionId),
+    keepData: shouldKeepDetailData({ active, transactionId }),
+  })
   const cardsQuery = useApiQuery(!group ? "/cards" : "", `${revision}.${cardRequest}`, {
     enabled: isLive && !group,
     keepData: false,
@@ -242,12 +240,13 @@ export default function Dashboard({
     keepData: false,
   })
 
-  const retryDetail = () => setDetailEpoch((value) => value + 1)
+  const retryDetail = useCallback(() => setDetailEpoch((value) => value + 1), [])
   const monthState = selectedCurrency ? narrowerMonth : base
   const periodState = pageFiltered || offset ? page : period
   const currentState = view === "transactions" && (transactionPeriod || offset) ? periodState : monthState
   const currentData = currentState.data
   const calendarDetail = calendarDay ? periodState.data : null
+  const activeDetail = hasMatchingDetail({ detail, detailPath, transactionId }) ? detail.data.transaction : null
   const reviewing = !group && view === "transactions" && Boolean(scope.needs_review || scope.review_only)
   const queueQuery = new URLSearchParams({ ...transactionOptions, offset: 0 }).toString()
 
@@ -335,6 +334,39 @@ export default function Dashboard({
     workspaceRef.current?.querySelector("[data-calendar-date][aria-current=date]")?.focus()
     setFocusToday("")
   }, [isLive, focusToday, view, currentData])
+
+  useEffect(() => {
+    const readyData = view === "calendar" ? calendarDetail : currentData
+    const hasError = Boolean(view === "calendar" ? periodState.error || currentState.error : currentState.error)
+    const action = resolveSortFocusAction({
+      isLive,
+      pendingSortFocus,
+      view,
+      sort,
+      readyData,
+      hasError,
+      transactionId,
+    })
+    if (action === "clear") {
+      setPendingSortFocus(null)
+      return undefined
+    }
+    if (action !== "focus") return undefined
+    const column = pendingSortFocus.column
+    const frame = requestAnimationFrame(() => {
+      if (!workspaceRef.current) return
+      const sortButton = [...workspaceRef.current.querySelectorAll(`[data-sort-column="${column}"]`)].find(
+        (item) => item.getClientRects().length > 0,
+      )
+      const fallback =
+        workspaceRef.current.querySelector(view === "calendar" ? "[data-day-result]" : "[data-transaction-result]") ??
+        workspaceRef.current.querySelector("[data-result-heading]") ??
+        workspaceRef.current
+      ;(sortButton ?? fallback).focus({ preventScroll: true })
+      setPendingSortFocus(null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [isLive, pendingSortFocus, view, sort, calendarDetail, currentData, periodState.error, currentState.error, transactionId])
 
   useEffect(() => {
     if (!isLive || view !== "transactions" || !query) {
@@ -502,6 +534,12 @@ export default function Dashboard({
       : categoryStatus[scope.category_state]
   const changeOffset = (next) => change({ offset: next })
   const changeCurrency = (nextCurrency) => change({ currency: nextCurrency, offset: 0 })
+  const handleSort = (nextSort, column) => {
+    if (column) {
+      setPendingSortFocus({ column, fromSort: sort, sort: nextSort, view })
+    }
+    change({ sort: nextSort, offset: 0 })
+  }
 
   function clearSearch() {
     setSearchDraft("")
@@ -902,7 +940,7 @@ export default function Dashboard({
               offset={offset}
               onOffset={changeOffset}
               sort={sort}
-              onSort={(nextSort) => change({ sort: nextSort, offset: 0 })}
+              onSort={handleSort}
               selectedTransactionId={transactionId}
               emptyState={group ? groupEmpty(calendarDetail ?? currentData) : { title: `${dateLabel(day)}에 거래가 없어요` }}
             />
@@ -959,7 +997,7 @@ export default function Dashboard({
                 offset={offset}
                 onOffset={changeOffset}
                 sort={sort}
-                onSort={(nextSort) => change({ sort: nextSort, offset: 0 })}
+                onSort={handleSort}
                 selectedTransactionId={transactionId}
                 emptyState={group ? groupEmpty(currentData) : undefined}
                 exportHref={group ? undefined : `./api${endpoint}/export?${new URLSearchParams(transactionOptions)}`}
@@ -1028,12 +1066,12 @@ export default function Dashboard({
       </Modal>
 
       {transactionId ? (
-        detail.data ? (
+        activeDetail ? (
           <TransactionInspector
             key={transactionId}
-            row={detail.data.transaction}
+            row={activeDetail}
             taxonomy={taxonomy}
-            editable={detail.data.transaction.owner_id === user?.id}
+            editable={activeDetail.owner_id === user?.id}
             onClose={closeTransaction}
             onCloseAutoFocus={handleInspectorCloseAutoFocus}
             nextEnabled={Boolean(nextReview)}

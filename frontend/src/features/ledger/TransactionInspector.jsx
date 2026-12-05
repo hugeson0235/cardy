@@ -6,6 +6,7 @@ import { Button } from "../../ui/Button.jsx"
 import { Drawer } from "../../ui/Dialogs.jsx"
 import { ProfileAvatar } from "../../ui/Feedback.jsx"
 import { ReviewStatusBadge } from "./RecentTransactions.jsx"
+import { isImpactTokenValid } from "./ledger-utils.js"
 
 const CONTROL_FIELD_CLASS =
   "h-10 w-full rounded-[var(--radius-control)] border border-border-strong bg-surface px-3 text-sm text-ink transition-[border-color,background-color] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus:border-accent focus:outline-none disabled:bg-subtle disabled:text-ink-tertiary"
@@ -14,10 +15,15 @@ export const IMPACT_TOKEN_TTL_MS = 5 * 60 * 1000
 
 function SharingImpact({ impact }) {
   const headingRef = useRef(null)
+  const lastFocusedKeyRef = useRef(0)
 
   useEffect(() => {
-    headingRef.current?.focus()
-  }, [impact])
+    const focusKey = impact?.focusKey ?? 0
+    if (focusKey > lastFocusedKeyRef.current) {
+      lastFocusedKeyRef.current = focusKey
+      headingRef.current?.focus()
+    }
+  }, [impact?.focusKey])
 
   return (
     <section
@@ -262,6 +268,8 @@ export function TransactionInspector({
   const latestSource = useRef(sourceKey)
   const requestTokenRef = useRef(0)
   const requestControllerRef = useRef(null)
+  const impactFocusSeqRef = useRef(0)
+  const onRefreshRef = useRef(onRefresh)
   const [baseline, setBaseline] = useState(sourceKey)
   const [major, setMajor] = useState(currentMajor)
   const [minor, setMinor] = useState(currentMinor)
@@ -279,10 +287,22 @@ export function TransactionInspector({
   const updatedDuringEdit = dirty && sourceKey !== baseline
   const reviewable = row.category?.state === "classified" && row.category.needs_review && !changed && !applyToMerchant && onReviewed
   const ownerName = row.owner_display_name || row.owner_name
-  const draftRef = useRef({ major, minor, sourceKey, busy, updatedDuringEdit, base })
+  const draftRef = useRef({ major, minor, sourceKey, busy, updatedDuringEdit, base, focusKey: 0 })
 
   useEffect(() => {
-    draftRef.current = { major, minor, sourceKey, busy, updatedDuringEdit, base }
+    onRefreshRef.current = onRefresh
+  }, [onRefresh])
+
+  useEffect(() => {
+    draftRef.current = {
+      major,
+      minor,
+      sourceKey,
+      busy,
+      updatedDuringEdit,
+      base,
+      focusKey: impact?.focusKey ?? impactFocusSeqRef.current,
+    }
   })
 
   useEffect(() => {
@@ -305,7 +325,10 @@ export function TransactionInspector({
   }, [sourceKey, baseline, dirty, currentMajor, currentMinor])
 
   useEffect(() => {
-    if (!impact?.confirmation_token || !editable) return undefined
+    const token = impact?.confirmation_token
+    const expiresAt = impact?.expiresAt
+    if (!token || !editable) return undefined
+    const delay = typeof expiresAt === "number" ? Math.max(0, expiresAt - Date.now()) : impactTtlMs
     const timer = setTimeout(async () => {
       const snapshot = draftRef.current
       if (snapshot.busy || snapshot.updatedDuringEdit) return
@@ -330,7 +353,11 @@ export function TransactionInspector({
           return
         }
         if (preview.confirmation_token) {
-          setImpact(preview)
+          setImpact({
+            ...preview,
+            expiresAt: Date.now() + impactTtlMs,
+            focusKey: snapshot.focusKey,
+          })
         } else {
           setImpact(null)
           setPendingDisposition(null)
@@ -339,16 +366,16 @@ export function TransactionInspector({
         if (controller.signal.aborted || requestTokenRef.current !== requestId) return
         setImpact(null)
         setPendingDisposition(null)
-        if (issue.status === 409) onRefresh?.()
+        if (issue.status === 409) onRefreshRef.current?.()
         setError(issue.message)
       } finally {
         if (!controller.signal.aborted && requestTokenRef.current === requestId) {
           setBusy("")
         }
       }
-    }, impactTtlMs)
+    }, delay)
     return () => clearTimeout(timer)
-  }, [impact, impactTtlMs, editable, onRefresh])
+  }, [impact?.confirmation_token, impact?.expiresAt, row.id, impactTtlMs, editable])
 
   function edit() {
     setDirty(true)
@@ -382,8 +409,10 @@ export function TransactionInspector({
       ...(applyToMerchant ? { apply_to_merchant: true } : {}),
       ...(revision ? { expected_revision: revision } : {}),
     }
+    const validImpact = isImpactTokenValid(impact, Date.now(), busy) ? impact : null
     try {
-      if (!impact) {
+      if (!validImpact) {
+        if (impact) setImpact(null)
         const preview = await request(`${base}/impact`, {
           method: "POST",
           body: choice,
@@ -398,11 +427,16 @@ export function TransactionInspector({
         }
         if (preview.confirmation_token) {
           setPendingDisposition(disposition)
-          setImpact(preview)
+          setImpact({
+            ...preview,
+            expiresAt: Date.now() + impactTtlMs,
+            focusKey: (impactFocusSeqRef.current += 1),
+          })
           return
         }
+      } else {
+        body.confirmation_token = validImpact.confirmation_token
       }
-      if (impact?.confirmation_token) body.confirmation_token = impact.confirmation_token
       const result = await request(base, { method: "PUT", body, signal: controller.signal })
       if (controller.signal.aborted || requestTokenRef.current !== requestId) return
       await onSaved(result.category)
@@ -411,7 +445,7 @@ export function TransactionInspector({
       if (issue.status === 409) {
         setImpact(null)
         setPendingDisposition(null)
-        onRefresh?.()
+        onRefreshRef.current?.()
       }
       setError(issue.message)
     } finally {
@@ -439,7 +473,7 @@ export function TransactionInspector({
       await onReviewed(result.category)
     } catch (issue) {
       if (controller.signal.aborted || requestTokenRef.current !== requestId) return
-      if (issue.status === 409) onRefresh?.()
+      if (issue.status === 409) onRefreshRef.current?.()
       setError(issue.message)
     } finally {
       if (!controller.signal.aborted && requestTokenRef.current === requestId) {

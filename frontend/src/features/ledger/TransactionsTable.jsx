@@ -253,7 +253,8 @@ export function TransactionsTable({
                 {onSort ? (
                   <button
                     type="button"
-                    onClick={() => onSort(sort === "" ? "oldest" : "")}
+                    data-sort-column="date"
+                    onClick={() => onSort(sort === "" ? "oldest" : "", "date")}
                     className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] py-0.5 text-[13px] font-semibold text-ink-secondary hover:text-ink"
                   >
                     <span>날짜</span>
@@ -276,7 +277,8 @@ export function TransactionsTable({
                 {onSort ? (
                   <button
                     type="button"
-                    onClick={() => onSort(sort === "amount_high" ? "amount_low" : "amount_high")}
+                    data-sort-column="amount"
+                    onClick={() => onSort(sort === "amount_high" ? "amount_low" : "amount_high", "amount")}
                     className="ml-auto inline-flex items-center gap-1 rounded-[var(--radius-pill)] py-0.5 text-[13px] font-semibold text-ink-secondary hover:text-ink"
                   >
                     <span>순결제액</span>

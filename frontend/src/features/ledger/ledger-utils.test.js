@@ -3,9 +3,12 @@ import test from "node:test"
 import {
   buildLedgerRequestParams,
   compareSignedDecimal,
+  hasMatchingDetail,
+  isImpactTokenValid,
   isValidDecimalAmount,
   parseScaledDecimal,
   resolveOutOfRangeOffset,
+  resolveSortFocusAction,
   shouldKeepDetailData,
   validateFilterAmounts,
 } from "./ledger-utils.js"
@@ -81,9 +84,89 @@ test("resolveOutOfRangeOffset recovers to 0 when total is 0 and offset is positi
   assert.equal(resolveOutOfRangeOffset(10, 75, 75), 0)
 })
 
-test("shouldKeepDetailData retains detail only while workspace tab is active and a transaction is open", () => {
+test("shouldKeepDetailData and hasMatchingDetail enforce scope/ID match and clear on revocation or route switch", () => {
   assert.equal(shouldKeepDetailData({ active: true, transactionId: 101 }), true)
   assert.equal(shouldKeepDetailData({ active: false, transactionId: 101 }), false)
   assert.equal(shouldKeepDetailData({ active: true, transactionId: 0 }), false)
   assert.equal(shouldKeepDetailData({ active: true, transactionId: null }), false)
+
+  const detailPath = "/dashboard/groups/7/transactions/101"
+  assert.equal(
+    hasMatchingDetail({
+      detail: { key: detailPath, data: { transaction: { id: 101 } } },
+      detailPath,
+      transactionId: 101,
+    }),
+    true,
+  )
+  assert.equal(
+    hasMatchingDetail({
+      detail: { key: "/dashboard/groups/5/transactions/101", data: { transaction: { id: 101 } } },
+      detailPath,
+      transactionId: 101,
+    }),
+    false,
+  )
+  assert.equal(
+    hasMatchingDetail({
+      detail: { key: detailPath, data: { transaction: { id: 102 } } },
+      detailPath,
+      transactionId: 101,
+    }),
+    false,
+  )
+  assert.equal(
+    hasMatchingDetail({
+      detail: { key: detailPath, data: null },
+      detailPath,
+      transactionId: 101,
+    }),
+    false,
+  )
+})
+
+test("isImpactTokenValid checks expiry boundary and active refresh state", () => {
+  const impact = { confirmation_token: "tok_abc", expiresAt: 300_000 }
+  assert.equal(isImpactTokenValid(impact, 299_999, ""), true)
+  assert.equal(isImpactTokenValid(impact, 300_000, ""), false)
+  assert.equal(isImpactTokenValid(impact, 305_000, ""), false)
+  assert.equal(isImpactTokenValid(impact, 100_000, "impact"), false)
+  assert.equal(isImpactTokenValid({ confirmation_token: "tok_abc" }, 100_000, ""), false)
+  assert.equal(isImpactTokenValid(null, 100_000, ""), false)
+})
+
+test("resolveSortFocusAction waits during route/query reload, focuses on settlement, and clears on mismatch or error", () => {
+  const pending = { column: "amount", fromSort: "", sort: "amount_high", view: "calendar" }
+  assert.equal(
+    resolveSortFocusAction({ isLive: true, pendingSortFocus: null, view: "calendar", sort: "", readyData: {} }),
+    "idle",
+  )
+  assert.equal(
+    resolveSortFocusAction({ isLive: true, pendingSortFocus: pending, view: "calendar", sort: "", readyData: {} }),
+    "wait",
+  )
+  assert.equal(
+    resolveSortFocusAction({ isLive: true, pendingSortFocus: pending, view: "calendar", sort: "amount_high", readyData: null }),
+    "wait",
+  )
+  assert.equal(
+    resolveSortFocusAction({ isLive: false, pendingSortFocus: pending, view: "calendar", sort: "amount_high", readyData: {} }),
+    "wait",
+  )
+  assert.equal(
+    resolveSortFocusAction({ isLive: true, pendingSortFocus: pending, view: "calendar", sort: "amount_high", readyData: { total: 2 } }),
+    "focus",
+  )
+  assert.equal(
+    resolveSortFocusAction({ isLive: true, pendingSortFocus: pending, view: "transactions", sort: "amount_high", readyData: {} }),
+    "clear",
+  )
+  assert.equal(
+    resolveSortFocusAction({ isLive: true, pendingSortFocus: pending, view: "calendar", sort: "amount_high", hasError: true, readyData: null }),
+    "clear",
+  )
+  assert.equal(
+    resolveSortFocusAction({ isLive: true, pendingSortFocus: pending, view: "calendar", sort: "amount_high", readyData: {}, transactionId: 101 }),
+    "clear",
+  )
 })

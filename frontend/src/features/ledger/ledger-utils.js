@@ -120,3 +120,35 @@ export function buildLedgerRequestParams({
 export function shouldKeepDetailData({ active, transactionId }) {
   return Boolean(active && transactionId)
 }
+
+/**
+ * Verify that the query response matches the active detail path and requested transaction ID.
+ */
+export function hasMatchingDetail({ detail, detailPath, transactionId }) {
+  if (!detailPath || !transactionId) return false
+  if (detail?.key !== detailPath) return false
+  const row = detail?.data?.transaction
+  return Boolean(row && String(row.id) === String(transactionId))
+}
+
+/**
+ * Return whether a stored sharing-impact confirmation token is currently non-expired and not refreshing.
+ */
+export function isImpactTokenValid(impact, now, busy = "") {
+  if (!impact?.confirmation_token || busy === "impact") return false
+  if (typeof impact.expiresAt !== "number") return false
+  return now < impact.expiresAt
+}
+
+/**
+ * Determine whether pending keyboard focus restoration after a sort action should wait, focus, or clear.
+ */
+export function resolveSortFocusAction({ isLive, pendingSortFocus, view, sort, readyData, hasError, transactionId }) {
+  if (!pendingSortFocus) return "idle"
+  if (pendingSortFocus.view !== view || transactionId) return "clear"
+  if (sort !== pendingSortFocus.sort && sort !== pendingSortFocus.fromSort) return "clear"
+  if (!isLive || sort !== pendingSortFocus.sort) return "wait"
+  if (hasError) return "clear"
+  if (!readyData) return "wait"
+  return "focus"
+}

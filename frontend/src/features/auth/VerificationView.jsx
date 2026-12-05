@@ -40,6 +40,7 @@ export function Verification({
   const verifyAbortRef = useRef(null)
   const activeUserIdRef = useRef(user?.id)
   const switchingRef = useRef(false)
+  const logoutGenRef = useRef(0)
   const mountedRef = useRef(true)
   const editEmailId = useId()
 
@@ -71,7 +72,9 @@ export function Verification({
   useEffect(() => {
     activeUserIdRef.current = user?.id
     switchingRef.current = false
+    setSwitching(false)
     return () => {
+      logoutGenRef.current += 1
       verifyGenerationRef.current += 1
       attempted.current = null
       if (verifyAbortRef.current) {
@@ -234,6 +237,7 @@ export function Verification({
 
   async function switchAccount() {
     const logoutUserId = user?.id
+    const logoutGen = ++logoutGenRef.current
     let logoutFailed = false
     switchingRef.current = true
     cancelChecks()
@@ -246,16 +250,27 @@ export function Verification({
     setSwitching(true)
     setIssue("")
     setNotice("")
-    try {
-      await onLogout((message) => {
-        logoutFailed = true
-        setIssue(message)
-      })
-    } catch (error) {
+    const reportLogoutError = (message) => {
       logoutFailed = true
-      setIssue(error.message)
+      if (
+        mountedRef.current &&
+        logoutGenRef.current === logoutGen &&
+        activeUserIdRef.current === logoutUserId
+      ) {
+        setIssue(message)
+      }
+    }
+    try {
+      await onLogout(reportLogoutError)
+    } catch (error) {
+      reportLogoutError(error.message)
     } finally {
-      if (logoutFailed && mountedRef.current && activeUserIdRef.current === logoutUserId) {
+      if (
+        logoutFailed &&
+        mountedRef.current &&
+        logoutGenRef.current === logoutGen &&
+        activeUserIdRef.current === logoutUserId
+      ) {
         switchingRef.current = false
         setSwitching(false)
       }

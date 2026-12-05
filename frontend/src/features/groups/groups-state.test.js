@@ -2,14 +2,17 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import React from "react"
 import {
+  applyScopeFocusStep,
   canChangeShareWorkbench,
   canConfirmShareDraft,
   canRenderGroupOverlays,
+  canSafelyRestoreScopeFocus,
   formatGroupIsoTimestamp,
   formatGroupTimestamp,
   formatInvitationDeliveryNotice,
   groupRoomScopeKey,
   leaveGroupDetail,
+  resolveScopeFocusAction,
   retainedInviteLink,
   shouldKeepCachedTabData,
   shouldWipeGroupRoomOnError,
@@ -523,4 +526,199 @@ test("room scope key, overlay revocation gating, and workbench confirmation lock
   assert.equal(canChangeShareWorkbench({ busy: true, confirming: false }), false)
   assert.equal(canChangeShareWorkbench({ busy: false, confirming: true }), false)
   assert.equal(canChangeShareWorkbench({ busy: true, confirming: true }), false)
+})
+
+test("scope-toggle focus helper waits while disabled/confirming, restores once enabled & closed, skips user-moved focus, and clears on reopen or tab change", () => {
+  const createPendingHolder = (initial = { enteredClosed: false }) => {
+    let value = initial
+    return {
+      get: () => value,
+      set: (updater) => {
+        value = typeof updater === "function" ? updater(value) : updater
+      },
+    }
+  }
+
+  let focusCount = 0
+  const toggleElement = {
+    disabled: true,
+    isConnected: true,
+    focus() {
+      if (this.disabled) return
+      focusCount += 1
+    },
+  }
+  const confirmButton = { isConnected: false }
+  const workbenchInput = { isConnected: true }
+  const externalTab = { isConnected: true }
+  const workbenchElement = {
+    contains: (node) => node === workbenchInput,
+  }
+  const body = { isConnected: true }
+  const doc = { body, documentElement: {}, activeElement: body }
+
+  // 1. Waits while scopeOpen is true, while shareConfirming is true, and while toggle is disabled
+  const pending = createPendingHolder()
+  assert.equal(
+    applyScopeFocusStep({
+      pendingScopeFocus: pending.get(),
+      setPendingScopeFocus: pending.set,
+      scopeOpen: true,
+      shareConfirming: true,
+      tab: "ledger",
+      transactionId: 0,
+      toggleElement,
+      workbenchElement,
+      doc,
+    }),
+    "wait",
+  )
+  assert.equal(pending.get()?.enteredClosed, false)
+  assert.equal(focusCount, 0)
+
+  // Scope closed in route, but confirmation still pending & toggle still disabled -> waits and marks enteredClosed
+  assert.equal(
+    applyScopeFocusStep({
+      pendingScopeFocus: pending.get(),
+      setPendingScopeFocus: pending.set,
+      scopeOpen: false,
+      shareConfirming: true,
+      tab: "ledger",
+      transactionId: 0,
+      toggleElement,
+      workbenchElement,
+      doc,
+    }),
+    "wait",
+  )
+  assert.equal(pending.get()?.enteredClosed, true)
+  assert.equal(focusCount, 0)
+
+  // Confirmation cleared, but toggle still disabled -> still waits
+  assert.equal(
+    applyScopeFocusStep({
+      pendingScopeFocus: pending.get(),
+      setPendingScopeFocus: pending.set,
+      scopeOpen: false,
+      shareConfirming: false,
+      tab: "ledger",
+      transactionId: 0,
+      toggleElement,
+      workbenchElement,
+      doc,
+    }),
+    "wait",
+  )
+  assert.equal(focusCount, 0)
+
+  // 2. Toggle unlocks -> synchronously focuses toggle and clears pending state
+  toggleElement.disabled = false
+  doc.activeElement = confirmButton
+  assert.equal(
+    applyScopeFocusStep({
+      pendingScopeFocus: pending.get(),
+      setPendingScopeFocus: pending.set,
+      scopeOpen: false,
+      shareConfirming: false,
+      tab: "ledger",
+      transactionId: 0,
+      toggleElement,
+      workbenchElement,
+      doc,
+    }),
+    "focus",
+  )
+  assert.equal(focusCount, 1)
+  assert.equal(pending.get(), null)
+
+  // Also restores when focus stayed inside the now-hidden workbench container
+  const insideWorkbenchPending = createPendingHolder({ enteredClosed: true })
+  doc.activeElement = workbenchInput
+  assert.equal(
+    applyScopeFocusStep({
+      pendingScopeFocus: insideWorkbenchPending.get(),
+      setPendingScopeFocus: insideWorkbenchPending.set,
+      scopeOpen: false,
+      shareConfirming: false,
+      tab: "ledger",
+      transactionId: 0,
+      toggleElement,
+      workbenchElement,
+      doc,
+    }),
+    "focus",
+  )
+  assert.equal(focusCount, 2)
+  assert.equal(insideWorkbenchPending.get(), null)
+
+  // 3. Skips restoring focus if user intentionally moved focus to another connected interactive control
+  const userMovedPending = createPendingHolder({ enteredClosed: true })
+  doc.activeElement = externalTab
+  assert.equal(
+    canSafelyRestoreScopeFocus(doc.activeElement, toggleElement, workbenchElement, doc),
+    false,
+  )
+  assert.equal(
+    applyScopeFocusStep({
+      pendingScopeFocus: userMovedPending.get(),
+      setPendingScopeFocus: userMovedPending.set,
+      scopeOpen: false,
+      shareConfirming: false,
+      tab: "ledger",
+      transactionId: 0,
+      toggleElement,
+      workbenchElement,
+      doc,
+    }),
+    "skipped",
+  )
+  assert.equal(focusCount, 2)
+  assert.equal(userMovedPending.get(), null)
+
+  // 4. Clears on reopen and on tab switch / transaction navigation
+  const reopenPending = createPendingHolder({ enteredClosed: true })
+  assert.equal(
+    resolveScopeFocusAction({
+      pendingScopeFocus: reopenPending.get(),
+      scopeOpen: true,
+      shareConfirming: false,
+      tab: "ledger",
+      transactionId: 0,
+      toggleElement,
+    }),
+    "clear",
+  )
+  assert.equal(
+    applyScopeFocusStep({
+      pendingScopeFocus: reopenPending.get(),
+      setPendingScopeFocus: reopenPending.set,
+      scopeOpen: true,
+      shareConfirming: false,
+      tab: "ledger",
+      transactionId: 0,
+      toggleElement,
+      workbenchElement,
+      doc,
+    }),
+    "clear",
+  )
+  assert.equal(reopenPending.get(), null)
+
+  const tabChangePending = createPendingHolder({ enteredClosed: false })
+  assert.equal(
+    applyScopeFocusStep({
+      pendingScopeFocus: tabChangePending.get(),
+      setPendingScopeFocus: tabChangePending.set,
+      scopeOpen: false,
+      shareConfirming: false,
+      tab: "members",
+      transactionId: 0,
+      toggleElement,
+      workbenchElement,
+      doc,
+    }),
+    "clear",
+  )
+  assert.equal(tabChangePending.get(), null)
+  assert.equal(focusCount, 2)
 })

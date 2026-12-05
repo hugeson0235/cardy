@@ -94,6 +94,109 @@ export function canChangeShareWorkbench({ busy = false, confirming = false } = {
 }
 
 /**
+ * Return true only when focus is dropped, disconnected, inside the closed workbench, or already on the toggle.
+ */
+export function canSafelyRestoreScopeFocus(
+  activeElement,
+  toggleElement,
+  workbenchElement,
+  doc = typeof document === "undefined" ? null : document,
+) {
+  if (!activeElement) return true
+  if (activeElement.isConnected === false) return true
+  if (doc && (activeElement === doc.body || activeElement === doc.documentElement)) return true
+  if (toggleElement && activeElement === toggleElement) return true
+  if (
+    workbenchElement &&
+    typeof workbenchElement.contains === "function" &&
+    workbenchElement.contains(activeElement)
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Resolve the next synchronous focus-restoration action after closing the sharing workbench.
+ */
+export function resolveScopeFocusAction({
+  pendingScopeFocus,
+  scopeOpen,
+  shareConfirming,
+  tab,
+  transactionId,
+  toggleElement,
+}) {
+  if (!pendingScopeFocus) return "idle"
+  if (tab !== "ledger" || Boolean(transactionId)) return "clear"
+  const enteredClosed =
+    typeof pendingScopeFocus === "object" ? Boolean(pendingScopeFocus.enteredClosed) : false
+  if (scopeOpen) {
+    return enteredClosed ? "clear" : "wait"
+  }
+  if (shareConfirming) return "wait"
+  if (!toggleElement || toggleElement.disabled || typeof toggleElement.focus !== "function") {
+    return "wait"
+  }
+  return "focus"
+}
+
+/**
+ * Run one synchronous commit-time step restoring focus to the sharing toggle once unlocked and closed.
+ */
+export function applyScopeFocusStep({
+  pendingScopeFocus,
+  setPendingScopeFocus,
+  scopeOpen,
+  shareConfirming,
+  tab,
+  transactionId,
+  toggleElement,
+  workbenchElement,
+  doc = typeof document === "undefined" ? null : document,
+}) {
+  const action = resolveScopeFocusAction({
+    pendingScopeFocus,
+    scopeOpen,
+    shareConfirming,
+    tab,
+    transactionId,
+    toggleElement,
+  })
+  if (action === "clear") {
+    setPendingScopeFocus(null)
+    return "clear"
+  }
+  if (action === "wait") {
+    if (
+      pendingScopeFocus &&
+      !scopeOpen &&
+      typeof pendingScopeFocus === "object" &&
+      !pendingScopeFocus.enteredClosed
+    ) {
+      setPendingScopeFocus((prev) =>
+        prev && typeof prev === "object" && !prev.enteredClosed ? { ...prev, enteredClosed: true } : prev,
+      )
+    }
+    return "wait"
+  }
+  if (action === "focus") {
+    const safe = canSafelyRestoreScopeFocus(
+      doc?.activeElement ?? null,
+      toggleElement,
+      workbenchElement,
+      doc,
+    )
+    if (safe && doc?.activeElement !== toggleElement) {
+      toggleElement.focus()
+    }
+    setPendingScopeFocus(null)
+    return safe ? "focus" : "skipped"
+  }
+  return "idle"
+}
+
+/**
  * Return whether a failed resend still preserved a valid earlier pending invitation link.
  */
 export function retainedInviteLink(invitation) {

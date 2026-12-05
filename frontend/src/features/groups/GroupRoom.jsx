@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, ChevronRight, LockKeyhole, Users } from "lucide-react"
 import { formatNumber, request } from "../../core/client.js"
 import { currentRoute, routeTarget } from "../../core/navigation.js"
@@ -15,12 +15,15 @@ import { GroupLabelForm, MembersPanel } from "./MembersPanel.jsx"
 import { SharingWorkbench } from "./SharingWorkbench.jsx"
 import {
   GROUP_ROLES,
+  applyScopeFocusStep,
   canRenderGroupOverlays,
   groupRoomScopeKey,
   leaveGroupDetail,
   useDocumentVisible,
   useGroupMetadata,
 } from "./groups-state.js"
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 const GROUP_TABS = [
   { id: "ledger", label: "공유 장부" },
@@ -125,6 +128,7 @@ function GroupRoomBody({
   const [openedModes, setOpenedModes] = useState([])
   const [workbenchResetEpoch, setWorkbenchResetEpoch] = useState(0)
   const [confirmingShare, setConfirmingShare] = useState(false)
+  const [pendingScopeFocus, setPendingScopeFocus] = useState(null)
   const [renaming, setRenaming] = useState(false)
   const [privateId, setPrivateId] = useState(null)
   const [action, setAction] = useState(null)
@@ -132,6 +136,7 @@ function GroupRoomBody({
   const [markingSeen, setMarkingSeen] = useState(false)
 
   const shareButtonRef = useRef(null)
+  const workbenchRef = useRef(null)
   const privateOpenerRef = useRef(null)
   const prevPrivateIdRef = useRef(null)
   const renameButtonRef = useRef(null)
@@ -201,6 +206,19 @@ function GroupRoomBody({
     return () => cancelAnimationFrame(frame)
   }, [privateId, tab, scopeOpen])
 
+  useIsomorphicLayoutEffect(() => {
+    applyScopeFocusStep({
+      pendingScopeFocus,
+      setPendingScopeFocus,
+      scopeOpen,
+      shareConfirming: confirmingShare,
+      tab,
+      transactionId,
+      toggleElement: shareButtonRef.current,
+      workbenchElement: workbenchRef.current,
+    })
+  }, [pendingScopeFocus, scopeOpen, confirmingShare, tab, transactionId, data])
+
   const changed = useCallback(
     (reloadLedger = false) => {
       if (reloadLedger) setDashboardRevision((value) => value + 1)
@@ -214,6 +232,7 @@ function GroupRoomBody({
     if (view !== "ledger") {
       privateOpenerRef.current = null
       setPrivateId(null)
+      setPendingScopeFocus(null)
     }
     const params = new URLSearchParams(routeSearch)
     params.delete("share")
@@ -224,19 +243,25 @@ function GroupRoomBody({
 
   function showScope(open, { force = false } = {}) {
     if (confirmingShare && !force) return
+    if (force) setConfirmingShare(false)
     const live = currentRoute()
     if (live.path !== path) return
     const params = new URLSearchParams(live.search)
     if (["members", "activity"].includes(params.get("panel"))) return
-    if ((params.get("share") === "scope") === open) return
-    if (open) params.set("share", "scope")
-    else {
+    if ((params.get("share") === "scope") === open) {
+      if (open) setPendingScopeFocus(null)
+      return
+    }
+    if (open) {
+      params.set("share", "scope")
+      setPendingScopeFocus(null)
+    } else {
       params.delete("share")
       privateOpenerRef.current = null
       setPrivateId(null)
+      setPendingScopeFocus({ enteredClosed: false })
     }
     navigate(routeTarget(path, params), { replace: true, scroll: false })
-    if (!open) shareButtonRef.current?.focus()
   }
 
   function openShare(mode) {
@@ -495,6 +520,7 @@ function GroupRoomBody({
             openedModes={openedModes}
             firstScopeSetup={firstScopeSetup}
             externalLocked={Boolean(action)}
+            workbenchRef={workbenchRef}
             onConfirmingChange={setConfirmingShare}
             onToggleReading={() => {
               if (confirmingShare || action) return

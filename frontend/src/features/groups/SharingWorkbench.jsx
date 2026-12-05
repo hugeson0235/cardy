@@ -745,6 +745,7 @@ export function SharingWorkbench({
   openedModes,
   firstScopeSetup,
   externalLocked = false,
+  workbenchRef,
   onConfirmingChange,
   onToggleReading,
   onOpenShare,
@@ -796,6 +797,7 @@ export function SharingWorkbench({
 
   return (
     <section
+      ref={workbenchRef}
       id="group-consent"
       aria-labelledby="group-consent-title"
       aria-busy={workbenchLocked}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { request } from "./client.js"
 import { carriesAccountHistory, currentRoute } from "./navigation.js"
 
@@ -39,10 +39,11 @@ export function safeCurrentRoute(historyScope, { reset = false } = {}) {
 
 const REVOCATION_STATUSES = new Set([401, 403, 404])
 
-function createInitialQueryState({ key, revision, method, bodyKey, enabled }) {
+function createInitialQueryState({ key, revision, method, bodyKey, enabled, keepData }) {
   return {
     sessionId: enabled && key ? 1 : 0,
     prevEnabled: enabled,
+    prevKeepData: keepData,
     prevKey: key,
     prevRevision: revision,
     prevMethod: method,
@@ -72,6 +73,7 @@ function syncQueryState(state, { key, revision, method, bodyKey, enabled, keepDa
       return {
         sessionId: nextSessionId,
         prevEnabled: enabled,
+        prevKeepData: false,
         prevKey: key,
         prevRevision: revision,
         prevMethod: method,
@@ -90,6 +92,7 @@ function syncQueryState(state, { key, revision, method, bodyKey, enabled, keepDa
       ...state,
       sessionId: nextSessionId,
       prevEnabled: enabled,
+      prevKeepData: true,
       prevKey: key,
       prevRevision: revision,
       prevMethod: method,
@@ -99,6 +102,7 @@ function syncQueryState(state, { key, revision, method, bodyKey, enabled, keepDa
 
   if (!enabled && !keepData) {
     const hasState =
+      state.prevKeepData !== false ||
       state.data !== null ||
       state.error !== "" ||
       state.status !== 0 ||
@@ -108,6 +112,7 @@ function syncQueryState(state, { key, revision, method, bodyKey, enabled, keepDa
     if (!hasState) return state
     return {
       ...state,
+      prevKeepData: false,
       resolvedSessionId: -1,
       key: null,
       revision: null,
@@ -119,17 +124,16 @@ function syncQueryState(state, { key, revision, method, bodyKey, enabled, keepDa
     }
   }
 
-  // Drop retained prior-revision rows immediately if keepData turns off while refreshing or after failure.
-  if (
-    enabled &&
-    !keepData &&
-    (state.data !== null || state.revision !== null) &&
-    (state.resolvedSessionId !== state.sessionId || state.error !== "" || state.revision !== revision)
-  ) {
+  if (state.prevKeepData !== keepData) {
+    // Drop retained prior-revision rows immediately if keepData turns off while refreshing or after failure.
+    const dropPriorData =
+      enabled &&
+      !keepData &&
+      (state.resolvedSessionId !== state.sessionId || state.error !== "" || state.revision !== revision)
     return {
       ...state,
-      data: null,
-      revision: null,
+      prevKeepData: keepData,
+      ...(dropPriorData ? { data: null, revision: null } : {}),
     }
   }
 
@@ -151,11 +155,12 @@ function applyQuerySuccess(state, sessionId, { key, revision, method, bodyKey },
   }
 }
 
-function applyQueryError(state, sessionId, { key, method, bodyKey }, err, keepData) {
+function applyQueryError(state, sessionId, { key, method, bodyKey }, err) {
   if (state.sessionId !== sessionId) return state
   const status = err?.status ?? 0
+  // Read prevKeepData from committed state so uncommitted concurrent renders cannot alter error retention.
   const keepPrevious =
-    keepData &&
+    state.prevKeepData &&
     !REVOCATION_STATUSES.has(status) &&
     state.key === key &&
     state.method === method &&
@@ -242,8 +247,6 @@ export function useApiQuery(
   const shouldKeep = Boolean(keepData)
   const params = { key, revision, method, bodyKey, enabled: isEnabled, keepData: shouldKeep }
   const [state, setState] = useState(() => createInitialQueryState(params))
-  const keepDataRef = useRef(shouldKeep)
-  keepDataRef.current = shouldKeep
 
   // Synchronize session epoch and clear stale retained data immediately when re-enabling with keepData=false.
   const activeState = syncQueryState(state, params)
@@ -264,7 +267,7 @@ export function useApiQuery(
       })
       .catch((err) => {
         if (!active || controller.signal.aborted) return
-        setState((prev) => applyQueryError(prev, sessionId, params, err, keepDataRef.current))
+        setState((prev) => applyQueryError(prev, sessionId, params, err))
       })
     return () => {
       active = false

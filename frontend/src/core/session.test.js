@@ -126,6 +126,28 @@ function mountHook(renderHook) {
     renderSyncOnly(props) {
       return render(props)
     },
+    renderAbortedConcurrentPass(props) {
+      const savedStates = states.slice()
+      const savedEffects = committedEffects.map((entry) => (entry ? { ...entry } : entry))
+      const savedProps = currentProps
+      const prevDispatcher = internals.H
+      internals.H = dispatcher
+      try {
+        renderPhaseUpdated = false
+        hookIndex = 0
+        stagedEffects = []
+        rendering = true
+        return renderHook(props)
+      } finally {
+        rendering = false
+        internals.H = prevDispatcher
+        states.splice(0, states.length, ...savedStates)
+        committedEffects.splice(0, committedEffects.length, ...savedEffects)
+        currentProps = savedProps
+        renderPhaseUpdated = false
+        rerenderScheduled = false
+      }
+    },
     flushEffects,
     rerenderIfNeeded() {
       if (rerenderScheduled) {
@@ -395,6 +417,47 @@ test("useApiQuery keeps prior revision number (not failed revision) on transient
   assert.equal(failed.error, "잠시 후 다시 시도")
   assert.equal(failed.status, 500)
   assert.equal(failed.loading, false)
+
+  hook.unmount()
+})
+
+test("useApiQuery ignores uncommitted concurrent renders when deciding whether to retain prior data on transient error", async (t) => {
+  const originalFetch = globalThis.fetch
+  const pending = []
+  globalThis.fetch = (_url, init) => {
+    const req = deferred()
+    pending.push({ req, signal: init?.signal })
+    return req.promise
+  }
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const hook = mountHook(({ path, revision, enabled, keepData }) =>
+    useApiQuery(path, revision, { enabled, keepData }),
+  )
+
+  hook.render({ path: "/groups/6", revision: 0, enabled: true, keepData: true })
+  pending[0].req.resolve(jsonResponse({ group: { name: "가족" } }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(hook.rerenderIfNeeded().revision, 0)
+
+  // Start committed refresh with keepData=true
+  hook.render({ path: "/groups/6", revision: 1, enabled: true, keepData: true })
+  assert.equal(pending.length, 2)
+
+  // Simulate an uncommitted/suspended concurrent render pass with keepData=false
+  hook.renderAbortedConcurrentPass({ path: "/groups/6", revision: 1, enabled: true, keepData: false })
+
+  // Transient error resolves while committed UI still has keepData=true
+  pending[1].req.resolve(jsonResponse({ detail: "일시적 장애" }, 500))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const result = hook.rerenderIfNeeded()
+  assert.deepEqual(result.data, { group: { name: "가족" } })
+  assert.equal(result.revision, 0)
+  assert.equal(result.error, "일시적 장애")
+  assert.equal(result.status, 500)
+  assert.equal(result.loading, false)
 
   hook.unmount()
 })

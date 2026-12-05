@@ -288,3 +288,132 @@ export function canSafelyRestoreSortFocus(
       : sortHeader.dataset?.sortColumn
   return column === expectedColumn
 }
+
+/**
+ * Check whether a sort button is visible for focus restoration, handling CSS hiding and zero-rect test DOMs.
+ */
+export function isVisibleSortControl(element, workspaceElement) {
+  if (!element) return false
+  if (element.hidden) return false
+  if (typeof element.closest === "function" && element.closest("[hidden]")) return false
+  if (typeof element.checkVisibility === "function") {
+    try {
+      if (!element.checkVisibility({ checkVisibilityCSS: true })) return false
+    } catch {
+      // Ignore partial DOM shim implementations that reject options.
+    }
+  }
+  if (typeof getComputedStyle === "function") {
+    for (let node = element; node; node = node.parentElement) {
+      if (typeof Element === "undefined" || node instanceof Element) {
+        try {
+          const style = getComputedStyle(node)
+          if (style?.display === "none" || style?.visibility === "hidden") return false
+        } catch {
+          break
+        }
+      }
+      if (node === workspaceElement) break
+    }
+  }
+  if (typeof element.getClientRects === "function") {
+    if (element.getClientRects().length > 0) return true
+    if (!workspaceElement || typeof workspaceElement.getClientRects !== "function") {
+      return false
+    }
+    if (workspaceElement.getClientRects().length > 0) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Synchronously restore keyboard focus after a sort action commits, avoiding any deferred frame race.
+ */
+export function restoreSortFocus({
+  action,
+  column,
+  view,
+  workspaceElement,
+  doc = typeof document === "undefined" ? null : document,
+}) {
+  if (!workspaceElement || !doc) return null
+  if (action !== "focus" && action !== "focus-fallback") return null
+  if (!canSafelyRestoreSortFocus(doc.activeElement, workspaceElement, column, doc)) {
+    return null
+  }
+  const sortButton =
+    action === "focus" && column
+      ? [...workspaceElement.querySelectorAll(`[data-sort-column="${column}"]`)].find((item) =>
+          isVisibleSortControl(item, workspaceElement),
+        ) ?? null
+      : null
+  const fallback =
+    workspaceElement.querySelector(view === "calendar" ? "[data-day-result]" : "[data-transaction-result]") ??
+    workspaceElement.querySelector("[data-result-heading]") ??
+    workspaceElement
+  const target = sortButton ?? fallback
+  if (!target || typeof target.focus !== "function") return null
+  if (doc.activeElement !== target) {
+    target.focus({ preventScroll: true })
+  }
+  return target
+}
+
+/**
+ * Run one synchronous commit-time sort focus step, updating pending state and restoring focus only on settled matches.
+ */
+export function applySortFocusStep({
+  isLive,
+  pendingSortFocus,
+  setPendingSortFocus,
+  view,
+  currentQueryKey = "",
+  activeQueryKey = currentQueryKey,
+  readyData,
+  hasError,
+  transactionId,
+  workspaceElement,
+  doc = typeof document === "undefined" ? null : document,
+}) {
+  const action = resolveSortFocusAction({
+    isLive,
+    pendingSortFocus,
+    view,
+    currentQueryKey,
+    activeQueryKey,
+    readyData,
+    hasError,
+    transactionId,
+  })
+  if (action === "clear") {
+    setPendingSortFocus(null)
+    return action
+  }
+  if (action === "wait") {
+    if (
+      pendingSortFocus &&
+      currentQueryKey === pendingSortFocus.expectedQueryKey &&
+      !pendingSortFocus.enteredExpected
+    ) {
+      setPendingSortFocus((prev) =>
+        prev && prev.expectedQueryKey === pendingSortFocus.expectedQueryKey && !prev.enteredExpected
+          ? { ...prev, enteredExpected: true }
+          : prev,
+      )
+    }
+    return action
+  }
+  if (action === "focus" || action === "focus-fallback") {
+    restoreSortFocus({
+      action,
+      column: pendingSortFocus.column,
+      view,
+      workspaceElement,
+      doc,
+    })
+    setPendingSortFocus(null)
+  }
+  return action
+}

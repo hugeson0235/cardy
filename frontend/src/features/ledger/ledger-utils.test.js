@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import React, { useLayoutEffect, useState } from "react"
 import {
   IMPACT_TOKEN_TTL_MS,
   IMPACT_TTL_SAFETY_BUFFER_MS,
+  applySortFocusStep,
   buildLedgerQueryPaths,
   buildLedgerRequestParams,
   buildQueryPath,
@@ -12,9 +14,11 @@ import {
   hasMatchingDetail,
   isImpactTokenValid,
   isValidDecimalAmount,
+  isVisibleSortControl,
   parseScaledDecimal,
   resolveOutOfRangeOffset,
   resolveSortFocusAction,
+  restoreSortFocus,
   shouldKeepDetailData,
   validateFilterAmounts,
 } from "./ledger-utils.js"
@@ -431,4 +435,490 @@ test("resolveSortFocusAction binds full query identity, waits across route trans
   assert.equal(canSafelyRestoreSortFocus(dateSortBtn, workspace, "", mockDoc), false)
   assert.equal(canSafelyRestoreSortFocus(externalSortBtn, workspace, "date", mockDoc), false)
   assert.equal(canSafelyRestoreSortFocus(dayCell, workspace, "date", mockDoc), false)
+})
+
+test("restoreSortFocus synchronously focuses visible target or fallback and handles jsdom zero-rect DOMs", () => {
+  const makeFocusable = (attrs = {}) => {
+    const calls = []
+    const el = {
+      hidden: Boolean(attrs.hidden),
+      focusCalls: calls,
+      focus(opts) {
+        calls.push(opts ?? {})
+        mockDoc.activeElement = el
+      },
+      getAttribute: (name) => attrs[name] ?? null,
+      closest: (sel) => {
+        if (sel === "[data-sort-column]" && attrs["data-sort-column"]) return el
+        if (sel === "[hidden]" && attrs.hiddenAncestor) return {}
+        return null
+      },
+      ...(attrs.getClientRects ? { getClientRects: attrs.getClientRects } : {}),
+      ...(attrs.checkVisibility ? { checkVisibility: attrs.checkVisibility } : {}),
+    }
+    return el
+  }
+
+  const mockDoc = {
+    body: { tagName: "BODY" },
+    documentElement: { tagName: "HTML" },
+    activeElement: null,
+  }
+  mockDoc.activeElement = mockDoc.body
+
+  const dateBtn = makeFocusable({ "data-sort-column": "date", getClientRects: () => [{}] })
+  const amountBtn = makeFocusable({ "data-sort-column": "amount", getClientRects: () => [{}] })
+  const txSection = makeFocusable({ "data-transaction-result": "" })
+  const dayHeading = makeFocusable({ "data-day-result": "" })
+  const resultHeading = makeFocusable({ "data-result-heading": "" })
+
+  const createWorkspace = ({ buttons = [dateBtn], hasLayoutRects = true, hasTx = true, hasDay = true } = {}) => {
+    const ws = {
+      tagName: "SECTION",
+      focusCalls: [],
+      focus(opts) {
+        ws.focusCalls.push(opts ?? {})
+        mockDoc.activeElement = ws
+      },
+      contains: (node) => buttons.includes(node) || node === txSection || node === dayHeading || node === resultHeading,
+      getClientRects: () => (hasLayoutRects ? [{}] : []),
+      querySelectorAll: (sel) => {
+        const match = /^\[data-sort-column="([^"]+)"\]$/.exec(sel)
+        if (!match) return []
+        return buttons.filter((btn) => btn.getAttribute("data-sort-column") === match[1])
+      },
+      querySelector: (sel) => {
+        if (sel === "[data-transaction-result]" && hasTx) return txSection
+        if (sel === "[data-day-result]" && hasDay) return dayHeading
+        if (sel === "[data-result-heading]") return resultHeading
+        return null
+      },
+    }
+    return ws
+  }
+
+  // 1. Focuses visible sort button when activeElement is on body
+  const ws1 = createWorkspace({ buttons: [dateBtn, amountBtn] })
+  assert.equal(
+    restoreSortFocus({ action: "focus", column: "date", view: "transactions", workspaceElement: ws1, doc: mockDoc }),
+    dateBtn,
+  )
+  assert.deepEqual(dateBtn.focusCalls, [{ preventScroll: true }])
+
+  // 2. Skips redundant .focus() when already focused on target
+  assert.equal(
+    restoreSortFocus({ action: "focus", column: "date", view: "transactions", workspaceElement: ws1, doc: mockDoc }),
+    dateBtn,
+  )
+  assert.equal(dateBtn.focusCalls.length, 1)
+
+  // 3. Never steals focus from another sort column
+  mockDoc.activeElement = amountBtn
+  dateBtn.focusCalls.length = 0
+  assert.equal(
+    restoreSortFocus({ action: "focus", column: "date", view: "transactions", workspaceElement: ws1, doc: mockDoc }),
+    null,
+  )
+  assert.equal(dateBtn.focusCalls.length, 0)
+  assert.equal(mockDoc.activeElement, amountBtn)
+
+  // 4. Null workspace guard
+  mockDoc.activeElement = mockDoc.body
+  assert.equal(
+    restoreSortFocus({ action: "focus", column: "date", view: "transactions", workspaceElement: null, doc: mockDoc }),
+    null,
+  )
+
+  // 5. Real browser mobile viewport: workspace has layout rects while desktop table button has empty rects -> fallback
+  const hiddenMobileBtn = makeFocusable({ "data-sort-column": "date", getClientRects: () => [] })
+  const hiddenAttrBtn = makeFocusable({ "data-sort-column": "date", hidden: true, getClientRects: () => [{}] })
+  const checkVisFalseBtn = makeFocusable({
+    "data-sort-column": "date",
+    getClientRects: () => [{}],
+    checkVisibility: () => false,
+  })
+  const wsMobile = createWorkspace({ buttons: [hiddenMobileBtn, hiddenAttrBtn, checkVisFalseBtn], hasLayoutRects: true })
+  assert.equal(isVisibleSortControl(hiddenMobileBtn, wsMobile), false)
+  assert.equal(isVisibleSortControl(hiddenAttrBtn, wsMobile), false)
+  assert.equal(isVisibleSortControl(checkVisFalseBtn, wsMobile), false)
+  assert.equal(
+    restoreSortFocus({ action: "focus", column: "date", view: "calendar", workspaceElement: wsMobile, doc: mockDoc }),
+    dayHeading,
+  )
+  assert.equal(hiddenMobileBtn.focusCalls.length, 0)
+  assert.equal(hiddenAttrBtn.focusCalls.length, 0)
+  assert.equal(checkVisFalseBtn.focusCalls.length, 0)
+  assert.deepEqual(dayHeading.focusCalls, [{ preventScroll: true }])
+
+  // 6. Jsdom zero-rect DOM: both workspace and sort button have empty rects, neither hidden -> focuses sort button
+  mockDoc.activeElement = mockDoc.body
+  const jsdomBtn = makeFocusable({ "data-sort-column": "date", getClientRects: () => [] })
+  const wsJsdom = createWorkspace({ buttons: [jsdomBtn], hasLayoutRects: false })
+  assert.equal(isVisibleSortControl(jsdomBtn, wsJsdom), true)
+  assert.equal(
+    restoreSortFocus({ action: "focus", column: "date", view: "transactions", workspaceElement: wsJsdom, doc: mockDoc }),
+    jsdomBtn,
+  )
+  assert.deepEqual(jsdomBtn.focusCalls, [{ preventScroll: true }])
+
+  // 7. Error fallback targets [data-transaction-result] / [data-day-result]
+  mockDoc.activeElement = mockDoc.body
+  txSection.focusCalls.length = 0
+  assert.equal(
+    restoreSortFocus({
+      action: "focus-fallback",
+      column: "date",
+      view: "transactions",
+      workspaceElement: ws1,
+      doc: mockDoc,
+    }),
+    txSection,
+  )
+  assert.deepEqual(txSection.focusCalls, [{ preventScroll: true }])
+})
+
+test("synchronous layout-effect sort settlement clears before subsequent date-range/offset commits with zero deferred frames", () => {
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+  const useIsomorphicLayoutEffect = useLayoutEffect
+
+  function mountLayoutHarness(renderHook) {
+    const states = []
+    const refs = []
+    const committedLayoutEffects = []
+    const committedPassiveEffects = []
+    let stagedLayoutEffects = []
+    let stagedPassiveEffects = []
+    let hookIndex = 0
+    let currentProps = null
+    let latestResult = null
+    let renderPhaseUpdated = false
+    let layoutStateUpdated = false
+
+    const shallowDepsEqual = (prev, next) => {
+      if (!prev || !next || prev.length !== next.length) return false
+      for (let i = 0; i < prev.length; i += 1) {
+        if (!Object.is(prev[i], next[i])) return false
+      }
+      return true
+    }
+
+    const dispatcher = {
+      useState(initial) {
+        const idx = hookIndex++
+        if (!(idx in states)) {
+          states[idx] = typeof initial === "function" ? initial() : initial
+        }
+        const setState = (updater) => {
+          const nextValue = typeof updater === "function" ? updater(states[idx]) : updater
+          if (!Object.is(states[idx], nextValue)) {
+            states[idx] = nextValue
+            if (rendering) renderPhaseUpdated = true
+            else if (flushingLayout) layoutStateUpdated = true
+          }
+        }
+        return [states[idx], setState]
+      },
+      useRef(initial) {
+        const idx = hookIndex++
+        if (!(idx in refs)) refs[idx] = { current: initial }
+        return refs[idx]
+      },
+      useLayoutEffect(create, deps) {
+        const idx = hookIndex++
+        const prev = committedLayoutEffects[idx]
+        const changed = !prev || !shallowDepsEqual(prev.deps, deps)
+        stagedLayoutEffects[idx] = { create, deps, cleanup: prev?.cleanup, pending: changed }
+      },
+      useEffect(create, deps) {
+        const idx = hookIndex++
+        const prev = committedPassiveEffects[idx]
+        const changed = !prev || !shallowDepsEqual(prev.deps, deps)
+        stagedPassiveEffects[idx] = { create, deps, cleanup: prev?.cleanup, pending: changed }
+      },
+    }
+
+    let rendering = false
+    let flushingLayout = false
+
+    function commit(props = currentProps) {
+      currentProps = props
+      let guard = 0
+      do {
+        layoutStateUpdated = false
+        const prevDispatcher = internals.H
+        internals.H = dispatcher
+        try {
+          let renderGuard = 0
+          do {
+            renderPhaseUpdated = false
+            hookIndex = 0
+            stagedLayoutEffects = []
+            stagedPassiveEffects = []
+            rendering = true
+            latestResult = renderHook(currentProps)
+            rendering = false
+            renderGuard += 1
+            if (renderGuard > 25) throw new Error("Too many render-phase updates")
+          } while (renderPhaseUpdated)
+        } finally {
+          rendering = false
+          internals.H = prevDispatcher
+        }
+        for (let i = 0; i < stagedLayoutEffects.length; i += 1) {
+          committedLayoutEffects[i] = stagedLayoutEffects[i]
+        }
+        for (let i = 0; i < stagedPassiveEffects.length; i += 1) {
+          committedPassiveEffects[i] = stagedPassiveEffects[i]
+        }
+        flushingLayout = true
+        try {
+          for (let i = 0; i < committedLayoutEffects.length; i += 1) {
+            const effect = committedLayoutEffects[i]
+            if (effect?.pending) {
+              effect.pending = false
+              if (typeof effect.cleanup === "function") effect.cleanup()
+              effect.cleanup = effect.create()
+            }
+          }
+        } finally {
+          flushingLayout = false
+        }
+        guard += 1
+        if (guard > 25) throw new Error("Too many synchronous layout updates")
+      } while (layoutStateUpdated)
+      return latestResult
+    }
+
+    function flushPassiveEffects() {
+      for (let i = 0; i < committedPassiveEffects.length; i += 1) {
+        const effect = committedPassiveEffects[i]
+        if (effect?.pending) {
+          effect.pending = false
+          if (typeof effect.cleanup === "function") effect.cleanup()
+          effect.cleanup = effect.create()
+        }
+      }
+    }
+
+    return { commit, flushPassiveEffects }
+  }
+
+  let rafCalls = 0
+  const originalRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = () => {
+    rafCalls += 1
+    throw new Error("requestAnimationFrame must not be called for sort focus settlement")
+  }
+
+  try {
+    const baseFilters = {
+      view: "transactions",
+      month: "2026-12",
+      personOrCard: "",
+      cardIds: "",
+      query: "",
+      searchMonths: 1,
+      type: "",
+      currency: "",
+      offset: 0,
+      amountMin: "",
+      amountMax: "",
+      sort: "",
+      scope: { major_id: "", minor_id: "", from: "2026-12-01", to: "2026-12-05", category_state: "" },
+    }
+    const { activeQueryKey: fromQueryKey } = buildLedgerQueryPaths({ filters: baseFilters })
+    const { activeQueryKey: expectedQueryKey } = buildLedgerQueryPaths({
+      filters: { ...baseFilters, sort: "oldest", offset: 0 },
+    })
+    const { activeQueryKey: nextRangeKey } = buildLedgerQueryPaths({
+      filters: {
+        ...baseFilters,
+        sort: "oldest",
+        offset: 75,
+        scope: { ...baseFilters.scope, from: "2026-12-02", to: "2026-12-05" },
+      },
+    })
+
+    const mockDoc = {
+      body: { tagName: "BODY" },
+      documentElement: { tagName: "HTML" },
+      activeElement: null,
+    }
+    mockDoc.activeElement = mockDoc.body
+
+    const makeBtn = (col, focusLog) => {
+      const btn = {
+        getAttribute: (name) => (name === "data-sort-column" ? col : null),
+        closest: (sel) => (sel === "[data-sort-column]" ? btn : null),
+        getClientRects: () => [{}],
+        focus() {
+          focusLog.push(col)
+          mockDoc.activeElement = btn
+        },
+      }
+      return btn
+    }
+
+    const oldFocusLog = []
+    const newFocusLog = []
+    const settledDateBtn = makeBtn("date", oldFocusLog)
+    const nextRangeDateBtn = makeBtn("date", newFocusLog)
+    const fallbackLog = []
+    const txSection = {
+      focus() {
+        fallbackLog.push("tx")
+        mockDoc.activeElement = txSection
+      },
+    }
+
+    const makeWorkspace = (buttons) => ({
+      tagName: "SECTION",
+      getClientRects: () => [{}],
+      contains: (node) => buttons.includes(node),
+      querySelectorAll: (sel) =>
+        sel === '[data-sort-column="date"]' ? buttons.filter((b) => b.getAttribute("data-sort-column") === "date") : [],
+      querySelector: (sel) => (sel === "[data-transaction-result]" ? txSection : null),
+    })
+
+    const runScenario = (props) => {
+      const [pendingSortFocus, setPendingSortFocus] = useState(null)
+      useIsomorphicLayoutEffect(() => {
+        applySortFocusStep({
+          isLive: props.isLive,
+          pendingSortFocus,
+          setPendingSortFocus,
+          view: props.view,
+          currentQueryKey: props.currentQueryKey,
+          activeQueryKey: props.activeQueryKey,
+          readyData: props.readyData,
+          hasError: props.hasError,
+          transactionId: props.transactionId,
+          workspaceElement: props.workspace,
+          doc: mockDoc,
+        })
+      }, [
+        props.isLive,
+        pendingSortFocus,
+        props.view,
+        props.currentQueryKey,
+        props.activeQueryKey,
+        props.readyData,
+        props.hasError,
+        props.transactionId,
+      ])
+
+      return { pendingSortFocus, setPendingSortFocus }
+    }
+
+    // Scenario A: synchronous focus on settlement + zero spillover to immediate next date-range/offset commit
+    const wsSettled = makeWorkspace([settledDateBtn])
+    const wsNextRange = makeWorkspace([nextRangeDateBtn])
+    const harnessA = mountLayoutHarness(runScenario)
+    const hookA0 = harnessA.commit({
+      isLive: true,
+      view: "transactions",
+      currentQueryKey: fromQueryKey,
+      activeQueryKey: fromQueryKey,
+      readyData: { total: 5 },
+      hasError: false,
+      transactionId: null,
+      workspace: wsSettled,
+    })
+    hookA0.setPendingSortFocus({
+      column: "date",
+      fromQueryKey,
+      expectedQueryKey,
+      view: "transactions",
+    })
+    // Loading commit at expectedQueryKey marks enteredExpected synchronously without focusing
+    const hookA1 = harnessA.commit({
+      isLive: true,
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
+      activeQueryKey: expectedQueryKey,
+      readyData: null,
+      hasError: false,
+      transactionId: null,
+      workspace: wsSettled,
+    })
+    assert.equal(hookA1.pendingSortFocus?.enteredExpected, true)
+    assert.deepEqual(oldFocusLog, [])
+
+    // Settled commit focuses synchronously in layout phase (before passive effects) and clears pendingSortFocus
+    const hookA2 = harnessA.commit({
+      isLive: true,
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
+      activeQueryKey: expectedQueryKey,
+      readyData: { total: 5 },
+      hasError: false,
+      transactionId: null,
+      workspace: wsSettled,
+    })
+    assert.deepEqual(oldFocusLog, ["date"])
+    assert.equal(hookA2.pendingSortFocus, null)
+
+    // Subsequent commit with different date range & offset while focus is on body never gets focused by any stale frame
+    mockDoc.activeElement = mockDoc.body
+    harnessA.commit({
+      isLive: true,
+      view: "transactions",
+      currentQueryKey: nextRangeKey,
+      activeQueryKey: nextRangeKey,
+      readyData: { total: 2 },
+      hasError: false,
+      transactionId: null,
+      workspace: wsNextRange,
+    })
+    harnessA.flushPassiveEffects()
+    assert.deepEqual(newFocusLog, [])
+    assert.deepEqual(fallbackLog, [])
+
+    // Scenario B: diverging date range / offset while loading clears synchronously with zero focus calls
+    mockDoc.activeElement = mockDoc.body
+    const harnessB = mountLayoutHarness(runScenario)
+    const hookB0 = harnessB.commit({
+      isLive: true,
+      view: "transactions",
+      currentQueryKey: fromQueryKey,
+      activeQueryKey: fromQueryKey,
+      readyData: { total: 5 },
+      hasError: false,
+      transactionId: null,
+      workspace: wsSettled,
+    })
+    hookB0.setPendingSortFocus({
+      column: "date",
+      fromQueryKey,
+      expectedQueryKey,
+      view: "transactions",
+    })
+    harnessB.commit({
+      isLive: true,
+      view: "transactions",
+      currentQueryKey: expectedQueryKey,
+      activeQueryKey: expectedQueryKey,
+      readyData: null,
+      hasError: false,
+      transactionId: null,
+      workspace: wsSettled,
+    })
+    const hookB2 = harnessB.commit({
+      isLive: true,
+      view: "transactions",
+      currentQueryKey: nextRangeKey,
+      activeQueryKey: nextRangeKey,
+      readyData: { total: 2 },
+      hasError: false,
+      transactionId: null,
+      workspace: wsNextRange,
+    })
+    harnessB.flushPassiveEffects()
+    assert.equal(hookB2.pendingSortFocus, null)
+    assert.deepEqual(newFocusLog, [])
+    assert.deepEqual(fallbackLog, [])
+    assert.equal(rafCalls, 0)
+  } finally {
+    globalThis.requestAnimationFrame = originalRaf
+  }
 })

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { ArrowRight, ChevronRight, CreditCard, List, RefreshCw, Search, SlidersHorizontal, Tags, X } from "lucide-react"
 import { currentMonth, dateLabel, formatNumber, request } from "../../core/client.js"
 import { ledgerFilters, ledgerQuery } from "../../core/ledger-filters.js"
@@ -21,12 +29,13 @@ import { RecentTransactions } from "./RecentTransactions.jsx"
 import { TransactionInspector } from "./TransactionInspector.jsx"
 import { TransactionsTable } from "./TransactionsTable.jsx"
 import {
+  applySortFocusStep,
   buildLedgerQueryPaths,
-  canSafelyRestoreSortFocus,
   hasMatchingDetail,
-  resolveSortFocusAction,
   shouldKeepDetailData,
 } from "./ledger-utils.js"
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 const VIEWS = [
   { id: "stats", label: "통계" },
@@ -326,61 +335,23 @@ export default function Dashboard({
       : !activeQuery.loading
         ? currentData
         : null
-  const sortHasError = Boolean(view === "calendar" ? periodState.error || currentState.error : currentState.error)
+  const sortHasError = Boolean(
+    view === "calendar" ? currentState.error || (currentData && periodState.error) : currentState.error,
+  )
 
-  useEffect(() => {
-    const action = resolveSortFocusAction({
+  useIsomorphicLayoutEffect(() => {
+    applySortFocusStep({
       isLive,
       pendingSortFocus,
+      setPendingSortFocus,
       view,
       currentQueryKey: activeQueryKey,
       activeQueryKey: activeQuery.key,
       readyData: sortReadyData,
       hasError: sortHasError,
       transactionId,
+      workspaceElement: workspaceRef.current,
     })
-    if (action === "clear") {
-      setPendingSortFocus(null)
-      return undefined
-    }
-    if (action === "wait") {
-      if (
-        pendingSortFocus &&
-        activeQueryKey === pendingSortFocus.expectedQueryKey &&
-        !pendingSortFocus.enteredExpected
-      ) {
-        setPendingSortFocus((prev) => (prev ? { ...prev, enteredExpected: true } : null))
-      }
-      return undefined
-    }
-    if (action !== "focus" && action !== "focus-fallback") return undefined
-    const column = pendingSortFocus.column
-    if (!canSafelyRestoreSortFocus(document.activeElement, workspaceRef.current, column)) {
-      setPendingSortFocus(null)
-      return undefined
-    }
-    const frame = requestAnimationFrame(() => {
-      if (!workspaceRef.current || !canSafelyRestoreSortFocus(document.activeElement, workspaceRef.current, column)) {
-        setPendingSortFocus(null)
-        return
-      }
-      const sortButton =
-        action === "focus"
-          ? [...workspaceRef.current.querySelectorAll(`[data-sort-column="${column}"]`)].find(
-              (item) => item.getClientRects().length > 0,
-            )
-          : null
-      const fallback =
-        workspaceRef.current.querySelector(view === "calendar" ? "[data-day-result]" : "[data-transaction-result]") ??
-        workspaceRef.current.querySelector("[data-result-heading]") ??
-        workspaceRef.current
-      const target = sortButton ?? fallback
-      if (document.activeElement !== target) {
-        target.focus({ preventScroll: true })
-      }
-      setPendingSortFocus(null)
-    })
-    return () => cancelAnimationFrame(frame)
   }, [
     isLive,
     pendingSortFocus,

@@ -1,9 +1,12 @@
+import { useEffect, useLayoutEffect, useRef } from "react"
 import { ArrowUpRight, ChevronRight, Plus, WalletCards } from "lucide-react"
 import { formatNumber } from "../../core/client.js"
 import { Button } from "../../ui/Button.jsx"
 import { EmptyState, StatusBadge } from "../../ui/Feedback.jsx"
 import { CardPreview, ConnectionFreshness, IssuerMark } from "./CardPlate.jsx"
 import { buildOverviewDerivation, issuerSelectionPath, transactionsPath } from "./cards-utils.js"
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 function RegisteredCard({ card, navigate }) {
   const path = `/cards/${card.id}`
@@ -15,7 +18,7 @@ function RegisteredCard({ card, navigate }) {
         event.preventDefault()
         navigate(path)
       }}
-      className="grid content-start gap-3 rounded-[var(--radius-panel)] border border-border bg-surface p-3.5 text-ink transition-[border-color,background-color] duration-[160ms] ease-[var(--ease-swiss)] hover:border-accent hover:bg-hover/40"
+      className="grid content-start gap-2.5 rounded-[var(--radius-panel)] p-1.5 text-ink transition-[background-color] duration-[160ms] ease-[var(--ease-swiss)] hover:bg-hover/70 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
     >
       <CardPreview card={card} />
       <div className="flex min-w-0 items-center justify-between gap-2">
@@ -39,7 +42,20 @@ function RegisteredCard({ card, navigate }) {
 /**
  * Cards overview workspace displaying registered card plates, archived cards disclosure, and connected issuers.
  */
-export function CardsOverview({ overview, navigate }) {
+export function CardsOverview({
+  overview,
+  navigate,
+  focusHeading = false,
+  onHeadingFocused,
+}) {
+  const headingRef = useRef(null)
+
+  useIsomorphicLayoutEffect(() => {
+    if (!focusHeading) return
+    headingRef.current?.focus({ preventScroll: true })
+    onHeadingFocused?.()
+  }, [focusHeading, onHeadingFocused])
+
   const {
     registered,
     connected,
@@ -57,7 +73,12 @@ export function CardsOverview({ overview, navigate }) {
     <div className="grid min-w-0 gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink">
+          <h1
+            ref={headingRef}
+            tabIndex={-1}
+            data-cards-heading=""
+            className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+          >
             카드 관리
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">

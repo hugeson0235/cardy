@@ -7,6 +7,8 @@ import {
   MAX_AVATAR_BYTES,
   formatEmailDeadline,
   isDeleteConfirmationValid,
+  isExactJsonContentType,
+  isWebpBlob,
   shouldPollEmailStatus,
   useDocumentVisible,
   validateAccountDeleteInput,
@@ -80,11 +82,33 @@ test("formatEmailDeadline formats valid epoch timestamps in KST and rejects inva
   assert.equal(formatEmailDeadline(Number.NaN), "")
 })
 
-test("shouldPollEmailStatus gates 2s polling strictly on status.sending and visible document", () => {
+test("shouldPollEmailStatus gates 2s polling strictly on status.sending, visible document, and idle request", () => {
   assert.equal(shouldPollEmailStatus({ sending: true }, true), true)
+  assert.equal(shouldPollEmailStatus({ sending: true }, true, false), true)
+  assert.equal(shouldPollEmailStatus({ sending: true }, true, true), false)
   assert.equal(shouldPollEmailStatus({ sending: true }, false), false)
   assert.equal(shouldPollEmailStatus({ sending: false }, true), false)
   assert.equal(shouldPollEmailStatus(null, true), false)
+})
+
+test("isExactJsonContentType matches only exact application/json media type essence", () => {
+  assert.equal(isExactJsonContentType("application/json"), true)
+  assert.equal(isExactJsonContentType("application/json; charset=utf-8"), true)
+  assert.equal(isExactJsonContentType("APPLICATION/JSON ; charset=UTF-8"), true)
+  assert.equal(isExactJsonContentType("text/html; x=application/json"), false)
+  assert.equal(isExactJsonContentType("application/json+ld"), false)
+  assert.equal(isExactJsonContentType("application/ld+json"), false)
+  assert.equal(isExactJsonContentType(""), false)
+  assert.equal(isExactJsonContentType(null), false)
+})
+
+test("isWebpBlob accepts non-empty image/webp blobs and rejects PNG, empty, or missing blobs", () => {
+  assert.equal(isWebpBlob({ type: "image/webp", size: 100 }), true)
+  assert.equal(isWebpBlob({ type: "IMAGE/WEBP; charset=binary", size: 256 }), true)
+  assert.equal(isWebpBlob({ type: "image/png", size: 100 }), false)
+  assert.equal(isWebpBlob({ type: "image/webp", size: 0 }), false)
+  assert.equal(isWebpBlob({ type: "", size: 100 }), false)
+  assert.equal(isWebpBlob(null), false)
 })
 
 test("useDocumentVisible renders SSR-safe true snapshot without document", () => {

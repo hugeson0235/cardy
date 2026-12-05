@@ -36,13 +36,28 @@ export function issuerSelectionPath(issuer, reconnect = false) {
 
 /**
  * Resolve the initial/target wizard step (1: choose issuer, 2: credentials, 3: choose cards).
+ * Issuers with a pending disconnect always stay at stage 1, including deep links.
  */
 export function connectStageFor(code, connections = [], issuers = [], reauthenticate = false) {
   if (!code) return 1
-  const connection = (connections ?? []).find((row) => row.issuer === code && !row.disconnect_pending)
+  const connection = (connections ?? []).find((row) => row.issuer === code)
+  if (connection?.disconnect_pending) return 1
   const canConnect = (issuers ?? []).some((row) => row.code === code)
   if (canConnect && (reauthenticate || connection?.sync_status === "reauth")) return 2
   return connection ? 3 : canConnect ? 2 : 1
+}
+
+/**
+ * Filter selected card IDs down to currently available, unregistered cards for `issuer`.
+ */
+export function reconcileSelectedCardIds(chosenIds = [], cards = [], issuer = "") {
+  if (!issuer || !chosenIds?.length) return []
+  const eligibleIds = new Set(
+    (cards ?? [])
+      .filter((card) => card.issuer === issuer && card.available && !card.registered)
+      .map((card) => card.id),
+  )
+  return chosenIds.filter((id) => eligibleIds.has(id))
 }
 
 /**

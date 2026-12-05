@@ -7,6 +7,7 @@ import { ProfileAvatar } from "../../ui/Feedback.jsx"
 import {
   AVATAR_ACCEPT,
   AVATAR_DIMENSIONS,
+  isWebpBlob,
   validateAvatarFile,
 } from "./settings-utils.js"
 
@@ -217,13 +218,15 @@ export function AvatarCropper({ user, onUserChange }) {
         canvasRef.current?.toBlob(resolve, "image/webp", 0.93),
       )
       if (controller.signal.aborted || !mountedRef.current || actionGenRef.current !== gen) return
-      if (!photo) {
-        throw new Error("사진 미리보기를 저장할 수 없어요. 다른 사진을 선택해 주세요.")
+      if (!isWebpBlob(photo)) {
+        throw new Error(
+          "사진을 WebP 형식으로 저장할 수 없어요. 지원되는 최신 브라우저에서 다시 시도해 주세요.",
+        )
       }
       const response = await fetch("./api/auth/avatar", {
         method: "PUT",
         credentials: "same-origin",
-        headers: { "Content-Type": photo.type || "image/webp" },
+        headers: { "Content-Type": "image/webp" },
         body: photo,
         signal: controller.signal,
       })

@@ -14,6 +14,7 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
   const docVisible = useDocumentVisible()
   const [overview, setOverview] = useState(null)
   const [error, setError] = useState("")
+  const [focusOverviewHeading, setFocusOverviewHeading] = useState(false)
 
   const mountedRef = useRef(true)
   const controllerRef = useRef(null)
@@ -87,16 +88,18 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
 
   useEffect(() => {
     if (!docVisible) {
+      requestGenRef.current += 1
       controllerRef.current?.abort()
       controllerRef.current = null
       return undefined
     }
     loadOverview(!overviewRef.current)
     return () => {
+      requestGenRef.current += 1
       controllerRef.current?.abort()
       controllerRef.current = null
     }
-  }, [docVisible, loadOverview])
+  }, [docVisible, route, search, loadOverview])
 
   const updateOverview = useCallback((nextOverview) => {
     requestGenRef.current += 1
@@ -142,6 +145,7 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
         back={back}
         update={updateOverview}
         notify={notify}
+        onDisconnected={() => setFocusOverviewHeading(true)}
       />
     )
   }
@@ -165,7 +169,14 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
     )
   }
 
-  return <CardsOverview overview={overview} navigate={navigate} />
+  return (
+    <CardsOverview
+      overview={overview}
+      navigate={navigate}
+      focusHeading={focusOverviewHeading}
+      onHeadingFocused={() => setFocusOverviewHeading(false)}
+    />
+  )
 }
 
 /**

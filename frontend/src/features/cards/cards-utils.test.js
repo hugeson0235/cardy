@@ -6,6 +6,7 @@ import {
   connectStageFor,
   connectionIssueInfo,
   issuerSelectionPath,
+  reconcileSelectedCardIds,
   sortIssuersForConnect,
   transactionsPath,
 } from "./cards-utils.js"
@@ -50,12 +51,30 @@ test("connectStageFor selects stage 1, 2, or 3 based on issuer support, link sta
   // Supported unconnected issuer -> stage 2
   assert.equal(connectStageFor("0304", [], issuers), 2)
 
-  // disconnect_pending is ignored as an active link; unsupported returns 1, supported returns 2
+  // disconnect_pending ALWAYS returns stage 1 even for supported issuers or reauth deep links
   assert.equal(connectStageFor("0306", connections, issuers), 1)
+  assert.equal(connectStageFor("0306", connections, issuers, true), 1)
   assert.equal(
     connectStageFor("0306", connections, [...issuers, { code: "0306", name: "신한카드" }]),
-    2,
+    1,
   )
+  assert.equal(
+    connectStageFor("0306", connections, [...issuers, { code: "0306", name: "신한카드" }], true),
+    1,
+  )
+})
+
+test("reconcileSelectedCardIds retains only available unregistered card IDs for the active issuer", () => {
+  const cards = [
+    { id: 1, issuer: "0304", available: true, registered: false },
+    { id: 2, issuer: "0304", available: false, registered: false },
+    { id: 3, issuer: "0304", available: true, registered: true },
+    { id: 4, issuer: "0303", available: true, registered: false },
+    { id: 5, issuer: "0304", available: true, registered: false },
+  ]
+  assert.deepEqual(reconcileSelectedCardIds([1, 2, 3, 4, 5, 999], cards, "0304"), [1, 5])
+  assert.deepEqual(reconcileSelectedCardIds([2, 3], cards, "0304"), [])
+  assert.deepEqual(reconcileSelectedCardIds([1, 5], cards, ""), [])
 })
 
 test("sortIssuersForConnect prioritizes NH, Samsung, Shinhan and merges legacy connected issuers", () => {

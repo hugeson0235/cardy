@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { Check, Mail } from "lucide-react"
 import { request } from "../../core/client.js"
 import { Button } from "../../ui/Button.jsx"
@@ -9,6 +9,8 @@ import {
   shouldPollEmailStatus,
   useDocumentVisible,
 } from "./settings-utils.js"
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 const FIELD_CLASS =
   "min-h-[44px] w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-ink-tertiary transition-[border-color,background-color] duration-[160ms] ease-[var(--ease-swiss)] focus:border-accent focus:outline-none disabled:bg-subtle disabled:text-ink-tertiary"
@@ -32,7 +34,6 @@ export function EmailChangeSection({
   const [notice, setNotice] = useState("")
   const [status, setStatus] = useState(null)
   const [statusError, setStatusError] = useState("")
-  const [statusRevision, setStatusRevision] = useState(0)
   const [preview, setPreview] = useState(null)
   const [previewRevision, setPreviewRevision] = useState(0)
   const [canceling, setCanceling] = useState(null)
@@ -46,6 +47,7 @@ export function EmailChangeSection({
   const statusGenRef = useRef(0)
   const previewGenRef = useRef(0)
   const actionGenRef = useRef(0)
+  const activeTokenRef = useRef("")
   const emailFieldId = useId()
   const passwordFieldId = useId()
 
@@ -74,20 +76,24 @@ export function EmailChangeSection({
     }
   }, [])
 
-  const refreshStatus = useCallback(() => {
-    setStatusRevision((generation) => generation + 1)
-  }, [])
-
-  useEffect(() => {
-    if (!docVisible || !userId) {
-      statusControllerRef.current?.abort()
-      statusControllerRef.current = null
-      return undefined
+  useIsomorphicLayoutEffect(() => {
+    activeTokenRef.current = tokenScope
+    return () => {
+      actionGenRef.current += 1
+      actionControllerRef.current?.abort()
+      actionControllerRef.current = null
+      setBusy(false)
     }
+  }, [tokenScope])
 
-    function load() {
+  const loadStatus = useCallback(
+    ({ abortPrevious = false } = {}) => {
+      if (!docVisible || !userId) return
       if (typeof document !== "undefined" && document.hidden) return
-      statusControllerRef.current?.abort()
+      if (statusControllerRef.current) {
+        if (!abortPrevious) return
+        statusControllerRef.current.abort()
+      }
       const controller = new AbortController()
       statusControllerRef.current = controller
       const gen = (statusGenRef.current += 1)
@@ -114,25 +120,52 @@ export function EmailChangeSection({
             statusControllerRef.current = null
           }
         })
-    }
+    },
+    [userId, docVisible],
+  )
 
-    load()
-    const win = typeof window !== "undefined" ? window : null
-    win?.addEventListener("focus", load)
-    return () => {
-      statusControllerRef.current?.abort()
-      statusControllerRef.current = null
-      win?.removeEventListener("focus", load)
-    }
-  }, [userId, user?.email, statusRevision, docVisible])
+  const refreshStatus = useCallback(() => {
+    loadStatus({ abortPrevious: true })
+  }, [loadStatus])
 
   useEffect(() => {
-    if (!shouldPollEmailStatus(status, docVisible)) return undefined
+    if (!docVisible || !userId) {
+      statusGenRef.current += 1
+      statusControllerRef.current?.abort()
+      statusControllerRef.current = null
+      return undefined
+    }
+
+    loadStatus({ abortPrevious: true })
+    const onFocus = () => loadStatus()
+    const win = typeof window !== "undefined" ? window : null
+    win?.addEventListener("focus", onFocus)
+    return () => {
+      statusGenRef.current += 1
+      statusControllerRef.current?.abort()
+      statusControllerRef.current = null
+      win?.removeEventListener("focus", onFocus)
+    }
+  }, [userId, user?.email, docVisible, loadStatus])
+
+  const statusSending = Boolean(status?.sending)
+  useEffect(() => {
+    if (!shouldPollEmailStatus({ sending: statusSending }, docVisible, false) || !userId) {
+      return undefined
+    }
     const timer = setInterval(() => {
-      setStatusRevision((generation) => generation + 1)
+      if (
+        shouldPollEmailStatus(
+          { sending: statusSending },
+          docVisible,
+          Boolean(statusControllerRef.current),
+        )
+      ) {
+        loadStatus()
+      }
     }, 2000)
     return () => clearInterval(timer)
-  }, [status?.sending, docVisible])
+  }, [statusSending, docVisible, userId, loadStatus])
 
   useEffect(() => {
     if (!emailToken || !userId) {
@@ -221,6 +254,7 @@ export function EmailChangeSection({
     if (busy || signingOut || (confirmation && !reviewed?.data)) return
 
     const openedAt = typeof window !== "undefined" ? window.location.hash : ""
+    const submitToken = tokenScope
     const data = new FormData(event.currentTarget)
 
     actionControllerRef.current?.abort()
@@ -235,13 +269,20 @@ export function EmailChangeSection({
       if (confirmation) {
         const result = await request("/account/email/confirm", {
           method: "POST",
-          body: { token: emailToken },
+          body: { token: submitToken },
           signal: controller.signal,
         })
-        if (controller.signal.aborted || !mountedRef.current || actionGenRef.current !== gen) return
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          actionGenRef.current !== gen ||
+          activeTokenRef.current !== submitToken ||
+          (typeof window !== "undefined" && window.location.hash !== openedAt)
+        ) {
+          return
+        }
         const accepted = onUserChange?.(result.user)
         if (accepted === false) return
-        if (typeof window !== "undefined" && window.location.hash !== openedAt) return
         setStatus({ pending: null, sending: false })
         setNotice(
           result.user.email === user.email
@@ -254,7 +295,14 @@ export function EmailChangeSection({
           body: { email: data.get("email"), password: data.get("password") },
           signal: controller.signal,
         })
-        if (controller.signal.aborted || !mountedRef.current || actionGenRef.current !== gen) return
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          actionGenRef.current !== gen ||
+          activeTokenRef.current !== submitToken
+        ) {
+          return
+        }
         setStatus({ pending: { email: result.email, expires_at: result.expires_at }, sending: false })
         setNotice("확인 메일을 보냈어요.")
       }
@@ -265,12 +313,13 @@ export function EmailChangeSection({
         controller.signal.aborted ||
         !mountedRef.current ||
         actionGenRef.current !== gen ||
+        activeTokenRef.current !== submitToken ||
         error?.name === "AbortError"
       ) {
         return
       }
       if (confirmation && [409, 410].includes(error.status)) {
-        setPreview({ token: emailToken, error })
+        setPreview({ token: submitToken, error })
       } else {
         setScopedIssue(error)
       }
@@ -279,7 +328,11 @@ export function EmailChangeSection({
       if (actionControllerRef.current === controller) {
         actionControllerRef.current = null
       }
-      if (mountedRef.current && actionGenRef.current === gen) {
+      if (
+        mountedRef.current &&
+        actionGenRef.current === gen &&
+        activeTokenRef.current === submitToken
+      ) {
         setBusy(false)
       }
     }

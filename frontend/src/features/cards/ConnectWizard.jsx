@@ -5,7 +5,12 @@ import { Button } from "../../ui/Button.jsx"
 import { StatusBadge } from "../../ui/Feedback.jsx"
 import { cn } from "../../ui/cn.js"
 import { CardPreview, IssuerMark } from "./CardPlate.jsx"
-import { connectStageFor, sortIssuersForConnect, transactionsPath } from "./cards-utils.js"
+import {
+  connectStageFor,
+  reconcileSelectedCardIds,
+  sortIssuersForConnect,
+  transactionsPath,
+} from "./cards-utils.js"
 
 const WIZARD_STEPS = ["카드사 선택", "카드사 연결", "등록할 카드 선택"]
 
@@ -137,9 +142,13 @@ export function ConnectWizard({
   const supported = (code) => supportedIssuers.some((row) => row.code === code)
 
   const link = activeLink(issuer)
+  const pendingDisconnect = connections.find(
+    (row) => row.issuer === issuer && row.disconnect_pending,
+  )
   const issuers = sortIssuersForConnect(supportedIssuers, connections)
   const discovered = cards.filter((card) => card.issuer === issuer && card.available)
   const options = discovered.filter((card) => !card.registered)
+  const selectedIds = reconcileSelectedCardIds(chosen, cards, issuer)
   const issuerName = issuers.find((option) => option.code === issuer)?.name || issuer
   const isMock = overview?.mode === "mock"
 
@@ -161,6 +170,10 @@ export function ConnectWizard({
   async function discover(event) {
     event.preventDefault()
     if (busy) return
+    if (pendingDisconnect) {
+      setStage(1)
+      return
+    }
     const fields = new FormData(event.currentTarget)
     const username = String(fields.get("id") ?? "")
     const password = String(fields.get("password") ?? "")
@@ -237,12 +250,7 @@ export function ConnectWizard({
         signal: controller.signal,
       })
       if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
-      const selectable = new Set(
-        result.cards
-          .filter((card) => card.issuer === issuer && card.available && !card.registered)
-          .map((card) => card.id),
-      )
-      setChosen((ids) => ids.filter((id) => selectable.has(id)))
+      setChosen((ids) => reconcileSelectedCardIds(ids, result.cards, issuer))
       onChange?.(result)
     } catch (issue) {
       if (
@@ -257,6 +265,7 @@ export function ConnectWizard({
       try {
         const fresh = await request("/cards", { signal: controller.signal })
         if (!controller.signal.aborted && mountedRef.current && requestGenRef.current === gen) {
+          setChosen((ids) => reconcileSelectedCardIds(ids, fresh.cards, issuer))
           onChange?.(fresh)
         }
       } catch {
@@ -274,7 +283,11 @@ export function ConnectWizard({
 
   async function register(event) {
     event.preventDefault()
-    if (busy || reloading || !chosen.length) return
+    const validCardIds = reconcileSelectedCardIds(chosen, cards, issuer)
+    if (busy || reloading || !validCardIds.length) {
+      if (!validCardIds.length && chosen.length) setChosen([])
+      return
+    }
     controllerRef.current?.abort()
     const controller = new AbortController()
     controllerRef.current = controller
@@ -285,7 +298,7 @@ export function ConnectWizard({
     try {
       const result = await request("/cards/register", {
         method: "POST",
-        body: { card_ids: chosen },
+        body: { card_ids: validCardIds },
         signal: controller.signal,
       })
       if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
@@ -309,6 +322,7 @@ export function ConnectWizard({
       try {
         const fresh = await request("/cards", { signal: controller.signal })
         if (!controller.signal.aborted && mountedRef.current && requestGenRef.current === gen) {
+          setChosen((ids) => reconcileSelectedCardIds(ids, fresh.cards, issuer))
           onChange?.(fresh)
         }
       } catch {
@@ -324,12 +338,13 @@ export function ConnectWizard({
     }
   }
 
+  const activeStage = pendingDisconnect && stage < 4 ? 1 : stage
   const title =
-    stage === 1
+    activeStage === 1
       ? "카드사 선택"
-      : stage === 2
+      : activeStage === 2
         ? `${issuerName} 연결`
-        : stage === 3
+        : activeStage === 3
           ? "등록할 카드 선택"
           : "카드를 등록했어요"
 
@@ -362,18 +377,18 @@ export function ConnectWizard({
 
       <ol
         aria-label="연결 단계"
-        className="m-0 flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-border pb-4 p-0 list-none"
+        className="m-0 grid grid-cols-3 items-start gap-2 border-b border-border pb-4 p-0 list-none sm:gap-4"
       >
         {WIZARD_STEPS.map((label, position) => {
           const stepNumber = position + 1
-          const current = stage === stepNumber
-          const completed = stage > stepNumber
+          const current = activeStage === stepNumber
+          const completed = activeStage > stepNumber
           return (
             <li
               key={label}
               aria-current={current ? "step" : undefined}
               className={cn(
-                "flex items-center gap-2 text-[13px]",
+                "flex min-w-0 items-start gap-1.5 text-[13px] leading-snug sm:items-center sm:gap-2",
                 current ? "font-semibold text-ink" : completed ? "font-medium text-accent" : "font-medium text-ink-tertiary",
               )}
             >
@@ -390,14 +405,32 @@ export function ConnectWizard({
               >
                 {completed ? <Check size={13} strokeWidth={2.2} /> : stepNumber}
               </span>
-              <span>{label}</span>
+              <span className="min-w-0 break-keep">{label}</span>
             </li>
           )
         })}
       </ol>
 
-      {stage === 1 && (
+      {activeStage === 1 && (
         <div className="grid gap-5">
+          {pendingDisconnect && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-warning-border bg-warning-soft px-4 py-3 text-[13px] text-warning"
+            >
+              <span className="min-w-0 flex-1">
+                {pendingDisconnect.issuer_name} 연결 해제가 아직 완료되지 않았어요. 보유 카드 관리에서 연결 해제를 먼저 마쳐 주세요.
+              </span>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={() => navigate(`/cards/issuer/${pendingDisconnect.issuer}`)}
+              >
+                연결 해제 상태 확인
+              </Button>
+            </div>
+          )}
           <div
             aria-label="카드사 선택"
             className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
@@ -437,7 +470,7 @@ export function ConnectWizard({
         </div>
       )}
 
-      {stage === 2 && (
+      {activeStage === 2 && (
         <form className="grid max-w-[440px] gap-4" onSubmit={discover} aria-busy={busy}>
           <div
             id="connection-notice"
@@ -540,7 +573,7 @@ export function ConnectWizard({
         </form>
       )}
 
-      {stage === 3 && (
+      {activeStage === 3 && (
         <form className="grid gap-5" onSubmit={register} aria-busy={busy || reloading}>
           <div className="grid gap-1">
             <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">
@@ -562,15 +595,13 @@ export function ConnectWizard({
           {discovered.length > 0 && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {discovered.map((card) => {
-                const selected = chosen.includes(card.id)
+                const selected = selectedIds.includes(card.id)
                 return (
                   <label
                     key={card.id}
                     className={cn(
-                      "grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-[var(--radius-panel)] border p-3 transition-[background-color,border-color] duration-[160ms] ease-[var(--ease-swiss)]",
-                      selected
-                        ? "border-accent bg-accent-soft/50"
-                        : "border-border bg-surface hover:border-border-strong hover:bg-hover/60",
+                      "grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-[var(--radius-panel)] p-2 transition-[background-color] duration-[160ms] ease-[var(--ease-swiss)]",
+                      selected ? "bg-accent-soft" : "hover:bg-hover/70",
                       card.registered && "cursor-default",
                     )}
                   >
@@ -592,9 +623,14 @@ export function ConnectWizard({
                         disabled={busy || reloading}
                         onChange={(event) => {
                           const checked = event.currentTarget.checked
-                          setChosen((ids) =>
-                            checked ? [...ids, card.id] : ids.filter((id) => id !== card.id),
-                          )
+                          setChosen((ids) => {
+                            const clean = reconcileSelectedCardIds(ids, cards, issuer)
+                            return checked
+                              ? clean.includes(card.id)
+                                ? clean
+                                : [...clean, card.id]
+                              : clean.filter((id) => id !== card.id)
+                          })
                         }}
                         aria-label={[card.label, card.masked_number, "선택"].filter(Boolean).join(" ")}
                         className="h-[18px] w-[18px] accent-accent"
@@ -672,13 +708,13 @@ export function ConnectWizard({
               <Button
                 type="submit"
                 variant="primary"
-                disabled={busy || reloading || !chosen.length}
+                disabled={busy || reloading || !selectedIds.length}
               >
                 <span className="tabular-nums">
                   {busy
                     ? "거래를 가져오는 중…"
-                    : chosen.length
-                      ? `${chosen.length}장 등록하기`
+                    : selectedIds.length
+                      ? `${selectedIds.length}장 등록하기`
                       : "카드 등록"}
                 </span>
                 <ArrowRight size={16} strokeWidth={1.85} aria-hidden="true" />
@@ -688,7 +724,7 @@ export function ConnectWizard({
         </form>
       )}
 
-      {stage === 4 && summary && (
+      {activeStage === 4 && summary && (
         <RegistrationSummary summary={summary} navigate={navigate} onManage={onManage} />
       )}
     </section>

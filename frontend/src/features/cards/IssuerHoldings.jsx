@@ -10,13 +10,22 @@ import { issuerSelectionPath } from "./cards-utils.js"
 /**
  * Issuer connection management screen: refresh/discover retries, held card list, and disconnect confirmation modal.
  */
-export function IssuerHoldings({ issuer, overview, navigate, back, update, notify }) {
+export function IssuerHoldings({
+  issuer,
+  overview,
+  navigate,
+  back,
+  update,
+  notify,
+  onDisconnected,
+}) {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState("")
   const [issue, setIssue] = useState("")
   const [holdingsNotice, setHoldingsNotice] = useState("")
 
   const disconnectTriggerRef = useRef(null)
+  const navigatingAwayRef = useRef(false)
   const mountedRef = useRef(true)
   const controllerRef = useRef(null)
   const requestGenRef = useRef(0)
@@ -85,8 +94,10 @@ export function IssuerHoldings({ issuer, overview, navigate, back, update, notif
           signal: controller.signal,
         })
         if (controller.signal.aborted || !mountedRef.current || requestGenRef.current !== gen) return
+        navigatingAwayRef.current = true
         setConfirming(false)
         update(result)
+        onDisconnected?.()
         notify(`${connection.issuer_name} 연결을 해제했어요.`)
         back("/cards")
       } catch (error) {
@@ -185,6 +196,10 @@ export function IssuerHoldings({ issuer, overview, navigate, back, update, notif
   }
 
   function handleCloseAutoFocus(event) {
+    if (navigatingAwayRef.current) {
+      event.preventDefault()
+      return
+    }
     const target = disconnectTriggerRef.current
     if (!target?.isConnected) return
     event.preventDefault()

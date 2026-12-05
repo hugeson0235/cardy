@@ -75,10 +75,27 @@ export function formatEmailDeadline(epochSeconds) {
 }
 
 /**
- * Gate the 2-second `/account/email` delivery poll strictly on active sending state and document visibility.
+ * Gate the 2-second `/account/email` delivery poll on active sending state, visible document, and idle request.
  */
-export function shouldPollEmailStatus(status, docVisible) {
-  return Boolean(status?.sending) && Boolean(docVisible)
+export function shouldPollEmailStatus(status, docVisible, inFlight = false) {
+  return Boolean(status?.sending) && Boolean(docVisible) && !inFlight
+}
+
+/**
+ * Return whether a Content-Type header's exact media type essence is `application/json`.
+ */
+export function isExactJsonContentType(contentType) {
+  const mediaType = String(contentType || "").split(";", 1)[0].trim().toLowerCase()
+  return mediaType === "application/json"
+}
+
+/**
+ * Return whether an encoded canvas Blob is a non-empty `image/webp` payload.
+ */
+export function isWebpBlob(blob) {
+  if (!blob || !Number.isFinite(blob.size) || blob.size <= 0) return false
+  const mediaType = String(blob.type || "").split(";", 1)[0].trim().toLowerCase()
+  return mediaType === "image/webp"
 }
 
 function subscribeVisibility(callback) {

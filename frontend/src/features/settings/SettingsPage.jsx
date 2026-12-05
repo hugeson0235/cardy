@@ -6,6 +6,7 @@ import { cn } from "../../ui/cn.js"
 import { AccountRemoval } from "./AccountRemoval.jsx"
 import { AvatarCropper } from "./AvatarCropper.jsx"
 import { EmailChangeSection } from "./EmailChangeSection.jsx"
+import { isExactJsonContentType } from "./settings-utils.js"
 
 const FIELD_CLASS =
   "min-h-[44px] w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-ink-tertiary transition-[border-color,background-color] duration-[160ms] ease-[var(--ease-swiss)] focus:border-accent focus:outline-none disabled:bg-subtle disabled:text-ink-tertiary"
@@ -230,19 +231,16 @@ function AccountExport() {
     }
   }, [])
 
-  async function download(event) {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
+  async function download() {
     if (operationRef.current) return
 
-    const href = event.currentTarget.href
     const controller = new AbortController()
     operationRef.current = controller
     setBusy(true)
     setFeedback(null)
 
     try {
-      const response = await fetch(href, {
+      const response = await fetch("./api/account/export", {
         credentials: "same-origin",
         signal: controller.signal,
       })
@@ -254,7 +252,7 @@ function AccountExport() {
             "데이터를 준비하지 못했어요. 다시 시도해 주세요.",
         )
       }
-      if (!response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+      if (!isExactJsonContentType(response.headers.get("content-type"))) {
         throw new Error("다운로드 응답을 확인할 수 없어요. 다시 시도해 주세요.")
       }
       const blob = await response.blob()
@@ -297,18 +295,9 @@ function AccountExport() {
             프로필과 카드·거래·공유 설정 JSON
           </span>
         </div>
-        <a
-          className={cn(
-            buttonVariants({ variant: "secondary", size: "sm" }),
-            busy && "pointer-events-none cursor-wait opacity-60",
-          )}
-          href="./api/account/export"
-          download
-          aria-disabled={busy || undefined}
-          onClick={download}
-        >
+        <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={download}>
           {busy ? "준비 중…" : "다운로드"}
-        </a>
+        </Button>
       </div>
       {feedback && (
         <p

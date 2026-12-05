@@ -11,6 +11,8 @@ import {
   reconcileSelectedCardIds,
   resolveDisconnectFocusAction,
   resolveMutationFollowUp,
+  shouldAcceptGetSnapshot,
+  shouldAcceptMutationSnapshot,
   sortIssuersForConnect,
   transactionsPath,
 } from "./cards-utils.js"
@@ -296,5 +298,107 @@ test("resolveMutationFollowUp revalidates destination after cross-route mutation
       visible: false,
     }),
     "defer",
+  )
+  assert.equal(
+    resolveMutationFollowUp({
+      routeChanged: false,
+      hasOverviewResult: true,
+      staleMutationSnapshot: true,
+      hadError: false,
+      visible: true,
+    }),
+    "revalidate",
+  )
+})
+
+test("snapshot epoch monotonicity rejects pre-mutation recovery GETs and accepts fresh post-mutation GETs", () => {
+  // Recovery GET #2 started at epoch 0 (gen 3), then mutation 2 committed (epoch 2, activeGen 4)
+  assert.equal(
+    shouldAcceptGetSnapshot({
+      aborted: false,
+      mounted: true,
+      sameUser: true,
+      requestGen: 3,
+      activeGen: 4,
+      startedAtEpoch: 0,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+
+  // Even if activeGen matched, a GET started before latestSnapshotEpoch committed must be rejected
+  assert.equal(
+    shouldAcceptGetSnapshot({
+      aborted: false,
+      mounted: true,
+      sameUser: true,
+      requestGen: 4,
+      activeGen: 4,
+      startedAtEpoch: 1,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+
+  // A subsequent fresh GET started after mutation 2 committed is accepted
+  assert.equal(
+    shouldAcceptGetSnapshot({
+      aborted: false,
+      mounted: true,
+      sameUser: true,
+      requestGen: 5,
+      activeGen: 5,
+      startedAtEpoch: 2,
+      latestSnapshotEpoch: 2,
+    }),
+    true,
+  )
+
+  // Aborted, unmounted, or cross-user responses are rejected
+  assert.equal(
+    shouldAcceptGetSnapshot({
+      aborted: true,
+      mounted: true,
+      sameUser: true,
+      requestGen: 5,
+      activeGen: 5,
+      startedAtEpoch: 2,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldAcceptGetSnapshot({
+      aborted: false,
+      mounted: true,
+      sameUser: false,
+      requestGen: 5,
+      activeGen: 5,
+      startedAtEpoch: 2,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
+  )
+
+  // Mutation snapshot monotonicity: earlier mutation 1 cannot overwrite already-committed mutation 2
+  assert.equal(
+    shouldAcceptMutationSnapshot({
+      aborted: false,
+      mounted: true,
+      sameUser: true,
+      mutationEpoch: 2,
+      latestSnapshotEpoch: 0,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldAcceptMutationSnapshot({
+      aborted: false,
+      mounted: true,
+      sameUser: true,
+      mutationEpoch: 1,
+      latestSnapshotEpoch: 2,
+    }),
+    false,
   )
 })

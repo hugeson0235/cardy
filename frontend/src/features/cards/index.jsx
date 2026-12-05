@@ -10,6 +10,8 @@ import {
   applyDisconnectFocusStep,
   cardsRouteKey,
   resolveMutationFollowUp,
+  shouldAcceptGetSnapshot,
+  shouldAcceptMutationSnapshot,
   useDocumentVisible,
 } from "./cards-utils.js"
 
@@ -26,9 +28,11 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
 
   const workspaceRef = useRef(null)
   const mountedRef = useRef(true)
-  const controllerRef = useRef(null)
+  const overviewControllerRef = useRef(null)
   const mutationControllersRef = useRef(new Set())
-  const requestGenRef = useRef(0)
+  const overviewGenRef = useRef(0)
+  const mutationEpochRef = useRef(0)
+  const latestSnapshotEpochRef = useRef(0)
   const activeUserIdRef = useRef(user?.id ?? "")
   const activeRouteKeyRef = useRef(routeKey)
   const docVisibleRef = useRef(docVisible)
@@ -55,9 +59,9 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      requestGenRef.current += 1
-      controllerRef.current?.abort()
-      controllerRef.current = null
+      overviewGenRef.current += 1
+      overviewControllerRef.current?.abort()
+      overviewControllerRef.current = null
       for (const controller of mutationControllersRef.current) {
         controller.abort()
       }
@@ -76,10 +80,11 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
   }, [pendingDisconnectFromKey, routeKey, overview])
 
   const loadOverview = useCallback((blocking = false) => {
-    controllerRef.current?.abort()
+    overviewControllerRef.current?.abort()
     const controller = new AbortController()
-    controllerRef.current = controller
-    const gen = (requestGenRef.current += 1)
+    overviewControllerRef.current = controller
+    const gen = (overviewGenRef.current += 1)
+    const startedAtEpoch = latestSnapshotEpochRef.current
     const expectedUserId = activeUserIdRef.current
     deferredRevalidateRef.current = false
 
@@ -87,64 +92,97 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
       setError("")
     }
 
-    request("/cards", { signal: controller.signal })
+    return request("/cards", { signal: controller.signal })
       .then((nextOverview) => {
         if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          requestGenRef.current !== gen ||
-          activeUserIdRef.current !== expectedUserId
+          !shouldAcceptGetSnapshot({
+            aborted: controller.signal.aborted,
+            mounted: mountedRef.current,
+            sameUser: activeUserIdRef.current === expectedUserId,
+            requestGen: gen,
+            activeGen: overviewGenRef.current,
+            startedAtEpoch,
+            latestSnapshotEpoch: latestSnapshotEpochRef.current,
+          })
         ) {
-          return
+          return null
         }
         overviewRef.current = nextOverview
         setError("")
         setOverview(nextOverview)
+        return nextOverview
       })
       .catch((issue) => {
         if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          requestGenRef.current !== gen ||
-          activeUserIdRef.current !== expectedUserId ||
-          issue?.name === "AbortError"
+          !shouldAcceptGetSnapshot({
+            aborted: controller.signal.aborted || issue?.name === "AbortError",
+            mounted: mountedRef.current,
+            sameUser: activeUserIdRef.current === expectedUserId,
+            requestGen: gen,
+            activeGen: overviewGenRef.current,
+            startedAtEpoch,
+            latestSnapshotEpoch: latestSnapshotEpochRef.current,
+          })
         ) {
-          return
+          return null
         }
         if (!overviewRef.current || blocking) {
           setError(issue.message)
         }
+        return null
       })
       .finally(() => {
-        if (controllerRef.current === controller) {
-          controllerRef.current = null
+        if (overviewControllerRef.current === controller) {
+          overviewControllerRef.current = null
         }
       })
   }, [])
 
   useEffect(() => {
     if (!docVisible) {
-      requestGenRef.current += 1
-      controllerRef.current?.abort()
-      controllerRef.current = null
+      overviewGenRef.current += 1
+      overviewControllerRef.current?.abort()
+      overviewControllerRef.current = null
       return undefined
     }
     loadOverview(!overviewRef.current)
     return () => {
-      requestGenRef.current += 1
-      controllerRef.current?.abort()
-      controllerRef.current = null
+      overviewGenRef.current += 1
+      overviewControllerRef.current?.abort()
+      overviewControllerRef.current = null
     }
   }, [docVisible, routeKey, loadOverview])
 
-  const updateOverview = useCallback((nextOverview) => {
-    requestGenRef.current += 1
-    controllerRef.current?.abort()
-    controllerRef.current = null
+  const commitSnapshot = useCallback((nextOverview, mutationEpoch = null) => {
+    if (
+      mutationEpoch !== null &&
+      !shouldAcceptMutationSnapshot({
+        mounted: mountedRef.current,
+        sameUser: true,
+        mutationEpoch,
+        latestSnapshotEpoch: latestSnapshotEpochRef.current,
+      })
+    ) {
+      return false
+    }
+    if (mutationEpoch !== null) {
+      latestSnapshotEpochRef.current = mutationEpoch
+    }
+    overviewGenRef.current += 1
+    overviewControllerRef.current?.abort()
+    overviewControllerRef.current = null
     overviewRef.current = nextOverview
     setError("")
     setOverview(nextOverview)
+    return true
   }, [])
+
+  const updateOverview = useCallback(
+    (nextOverview) => {
+      commitSnapshot(nextOverview, (mutationEpochRef.current += 1))
+    },
+    [commitSnapshot],
+  )
 
   const runMutation = useCallback(
     async (operation, { recoverOnError = true } = {}) => {
@@ -152,6 +190,7 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
       mutationControllersRef.current.add(controller)
       const expectedUserId = activeUserIdRef.current
       const startedRouteKey = activeRouteKeyRef.current
+      const mutationEpoch = (mutationEpochRef.current += 1)
 
       try {
         const result = await operation(controller.signal)
@@ -170,12 +209,15 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
             Array.isArray(result.cards) &&
             Array.isArray(result.connections),
         )
+        let staleMutationSnapshot = false
         if (hasOverview) {
-          updateOverview(result)
+          const accepted = commitSnapshot(result, mutationEpoch)
+          if (!accepted) staleMutationSnapshot = true
         }
         const followUp = resolveMutationFollowUp({
           routeChanged: activeRouteKeyRef.current !== startedRouteKey,
           hasOverviewResult: hasOverview,
+          staleMutationSnapshot,
           hadError: false,
           visible: docVisibleRef.current,
         })
@@ -194,31 +236,13 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
         ) {
           throw issue
         }
+        const routeChanged = activeRouteKeyRef.current !== startedRouteKey
+        const shouldRecover = (recoverOnError && issue?.status !== 409) || routeChanged
         let freshOverview = null
-        if (recoverOnError && issue?.status !== 409) {
-          try {
-            freshOverview = await request("/cards", { signal: controller.signal })
-            if (
-              !controller.signal.aborted &&
-              mountedRef.current &&
-              activeUserIdRef.current === expectedUserId
-            ) {
-              updateOverview(freshOverview)
-            }
-          } catch {
-            // Preserve original mutation error.
-          }
-        }
-        const followUp = resolveMutationFollowUp({
-          routeChanged: activeRouteKeyRef.current !== startedRouteKey,
-          hasOverviewResult: Boolean(freshOverview),
-          hadError: true,
-          visible: docVisibleRef.current,
-        })
-        if (!freshOverview) {
-          if (followUp === "revalidate") {
-            loadOverview(false)
-          } else if (followUp === "defer") {
+        if (shouldRecover) {
+          if (docVisibleRef.current) {
+            freshOverview = await loadOverview(false)
+          } else {
             deferredRevalidateRef.current = true
           }
         }
@@ -230,7 +254,7 @@ function CardsWorkspace({ route = "/cards", search = "", navigate, back, notify,
         mutationControllersRef.current.delete(controller)
       }
     },
-    [loadOverview, updateOverview],
+    [commitSnapshot, loadOverview],
   )
 
   let content

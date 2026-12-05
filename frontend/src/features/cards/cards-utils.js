@@ -178,12 +178,44 @@ export function applyDisconnectFocusStep({
 export function resolveMutationFollowUp({
   routeChanged = false,
   hasOverviewResult = false,
+  staleMutationSnapshot = false,
   hadError = false,
   visible = true,
 }) {
-  const needsRevalidate = routeChanged || hadError || !hasOverviewResult
+  const needsRevalidate = routeChanged || hadError || !hasOverviewResult || staleMutationSnapshot
   if (!needsRevalidate) return "apply_only"
   return visible ? "revalidate" : "defer"
+}
+
+/**
+ * Determine whether a `/cards` GET response is still current relative to active GET generation and committed mutations.
+ */
+export function shouldAcceptGetSnapshot({
+  aborted = false,
+  mounted = true,
+  sameUser = true,
+  requestGen,
+  activeGen,
+  startedAtEpoch = 0,
+  latestSnapshotEpoch = 0,
+}) {
+  if (aborted || !mounted || !sameUser) return false
+  if (requestGen !== activeGen) return false
+  return startedAtEpoch >= latestSnapshotEpoch
+}
+
+/**
+ * Determine whether a mutation response may update the workspace snapshot monotonically.
+ */
+export function shouldAcceptMutationSnapshot({
+  aborted = false,
+  mounted = true,
+  sameUser = true,
+  mutationEpoch,
+  latestSnapshotEpoch = 0,
+}) {
+  if (aborted || !mounted || !sameUser) return false
+  return mutationEpoch >= latestSnapshotEpoch
 }
 
 function subscribeVisibility(callback) {

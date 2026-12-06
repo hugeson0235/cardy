@@ -145,7 +145,7 @@ export const sessionExpiredEvent = "cardy:session-expired"
 export const dataChangedEvent = "cardy:data-changed"
 
 export interface ChatContext {
-  page: "personal" | "group" | "cards" | "groups" | "group-detail"
+  page: "personal" | "group" | "cards" | "groups" | "group-detail" | "chat"
   month?: string
   group_id?: number
 }

@@ -1,19 +1,42 @@
-import { useEffect, useRef, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import {
   ApiError, dataChangedEvent, getChatStatus, resetChatConversation, sendChatMessage, type ChatContext,
 } from "@/lib/api"
+import { navigate, useRoute } from "@/lib/router"
 
 type Prompt = { message: string; context: ChatContext }
 export type ChatMessage = { id: string; role: "user" | "assistant"; text: string }
 
-export function useChat() {
+interface ChatSessionValue {
+  configured: boolean | undefined
+  messages: ChatMessage[]
+  failure: { detail: string; prompt: Prompt } | null
+  operation: "send" | "reset" | null
+  draft: string
+  setDraft: (value: string) => void
+  send: (prompt: Prompt, retry?: boolean) => Promise<void>
+  reset: () => Promise<void>
+  floatingOpen: boolean
+  setFloatingOpen: (open: boolean) => void
+  maximize: () => void
+  minimize: () => void
+  lastLedgerContext: Pick<ChatContext, "month" | "group_id">
+}
+
+const ChatSessionContext = createContext<ChatSessionValue | null>(null)
+
+export function ChatProvider({ children }: { children: ReactNode }) {
+  const { path, params, query } = useRoute()
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [configured, setConfigured] = useState<boolean>()
   const [failure, setFailure] = useState<{ detail: string; prompt: Prompt } | null>(null)
   const [operation, setOperation] = useState<"send" | "reset" | null>(null)
   const [draft, setDraft] = useState("")
+  const [floatingOpen, setFloatingOpen] = useState(() => window.matchMedia("(min-width: 768px)").matches)
+  const [lastLedgerContext, setLastLedgerContext] = useState<Pick<ChatContext, "month" | "group_id">>({})
+  const returnTo = useRef("/")
   const locked = useRef(false)
   const mounted = useRef(false)
   const nextId = useRef(0)
@@ -26,12 +49,22 @@ export function useChat() {
     return () => { mounted.current = false }
   }, [])
 
+  useEffect(() => {
+    if (path === "/chat") return
+    const current = window.location.hash.slice(1)
+    if (current && current !== "/chat") returnTo.current = current
+    const requested = query.get("month")
+    const month = requested && /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : undefined
+    const group_id = params.id ? Number(params.id) : undefined
+    setLastLedgerContext(prev => (prev.month === month && prev.group_id === group_id ? prev : { month, group_id }))
+  }, [path, params.id, query])
+
   function append(role: ChatMessage["role"], text: string) {
     const id = String(++nextId.current)
     setMessages(previous => [...previous, { id, role, text }])
   }
 
-  async function send(prompt: Prompt, retry = false) {
+  const send = useCallback(async (prompt: Prompt, retry = false) => {
     if (locked.current || !prompt.message.trim()) return
     locked.current = true
     setOperation("send")
@@ -55,9 +88,9 @@ export function useChat() {
       locked.current = false
       if (mounted.current) setOperation(null)
     }
-  }
+  }, [conversationId])
 
-  async function reset() {
+  const reset = useCallback(async () => {
     if (locked.current) return
     locked.current = true
     setOperation("reset")
@@ -74,8 +107,29 @@ export function useChat() {
       locked.current = false
       if (mounted.current) setOperation(null)
     }
-  }
+  }, [conversationId])
 
-  return { configured, messages, failure, operation, draft, setDraft, send, reset }
+  const maximize = useCallback(() => {
+    navigate("/chat")
+  }, [])
+
+  const minimize = useCallback(() => {
+    setFloatingOpen(true)
+    navigate(returnTo.current || "/")
+  }, [])
+
+  return (
+    <ChatSessionContext.Provider value={{
+      configured, messages, failure, operation, draft, setDraft, send, reset,
+      floatingOpen, setFloatingOpen, maximize, minimize, lastLedgerContext,
+    }}>
+      {children}
+    </ChatSessionContext.Provider>
+  )
 }
 
+export function useChatSession() {
+  const value = useContext(ChatSessionContext)
+  if (!value) throw new Error("ChatProvider is required")
+  return value
+}

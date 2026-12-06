@@ -28,6 +28,7 @@ _PAGE_LABELS = {
     "cards": "카드 관리",
     "groups": "그룹 관리",
     "group-detail": "그룹 상세",
+    "chat": "Cardy Agent 전체 화면",
 }
 
 

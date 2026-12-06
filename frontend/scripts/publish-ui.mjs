@@ -1,25 +1,56 @@
-import { cp, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises"
+import { access, cp, mkdir, rename, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-const bundle = fileURLToPath(new URL("../dist/", import.meta.url))
-const destination = fileURLToPath(new URL("../../ledger/static/", import.meta.url))
-const assets = join(bundle, "static", "ui")
-const publishedAssets = join(destination, "ui")
-if (!(await stat(assets)).isDirectory()) throw new Error("Run npm run build first.")
+const dist = fileURLToPath(new URL("../dist/", import.meta.url))
+const target = fileURLToPath(new URL("../../ledger/static/", import.meta.url))
+const assets = join(target, "ui")
 
-await mkdir(destination, { recursive: true })
-const staging = await mkdtemp(join(destination, ".ui-"))
-try {
-  // Publish hashed assets first so the new entry page can be swapped in atomically.
-  await cp(assets, publishedAssets, { recursive: true, force: false })
-  await cp(join(bundle, "index.html"), join(staging, "index.html"))
-  await rename(join(staging, "index.html"), join(destination, "ui-index.html"))
-
-  const currentAssets = new Set(await readdir(assets))
-  for (const name of await readdir(publishedAssets)) {
-    if (!currentAssets.has(name)) await rm(join(publishedAssets, name), { recursive: true, force: true })
+async function publish() {
+  try {
+    await access(join(dist, "index.html"))
+    if (!(await stat(join(dist, "static/ui"))).isDirectory()) throw new Error()
+  } catch {
+    throw new Error("Missing build files in dist/. Run npm run build before publishing.")
   }
-} finally {
-  await rm(staging, { recursive: true, force: true })
+  await mkdir(target, { recursive: true })
+  const stage = join(target, ".publish-ui")
+  try {
+    await mkdir(stage)
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error
+    throw new Error("Another publish is in progress or was interrupted. Check " + stage)
+  }
+  let hasBackup = false
+  let installedAssets = false
+  let cleanStage = true
+  try {
+    await cp(join(dist, "static/ui"), join(stage, "ui"), { recursive: true })
+    await cp(join(dist, "index.html"), join(stage, "index.html"))
+    try {
+      await rename(assets, join(stage, "previous"))
+      hasBackup = true
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error
+    }
+    await rename(join(stage, "ui"), assets)
+    installedAssets = true
+    await rename(join(stage, "index.html"), join(target, "ui-index.html"))
+  } catch (error) {
+    try {
+      if (installedAssets) await rm(assets, { recursive: true })
+      if (hasBackup) await rename(join(stage, "previous"), assets)
+    } catch (recoveryError) {
+      cleanStage = false
+      throw new Error("Publish rollback failed. Staged files remain in " + stage, { cause: recoveryError })
+    }
+    throw error
+  } finally {
+    if (cleanStage) await rm(stage, { force: true, recursive: true })
+  }
 }
+
+publish().catch((error) => {
+  console.error(error.message)
+  process.exitCode = 1
+})

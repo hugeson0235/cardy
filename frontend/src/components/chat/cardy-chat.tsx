@@ -1,17 +1,15 @@
 import { useRef, type ReactNode } from "react"
 import { Maximize2Icon, RotateCwIcon, XIcon } from "lucide-react"
 import { CardyLogo } from "@/components/cardy-logo"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Drawer, DrawerContent, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useChatSession } from "@/hooks/use-chat"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { formatMonth } from "@/lib/format"
 import { useRoute } from "@/lib/router"
 import { ChatBody } from "./chat-body"
-import { pageLabels, useChatContext } from "./chat-context"
+import { useChatContext } from "./chat-context"
 
 function HeaderButton({ label, children, disabled, onClick }: {
   label: string; children: ReactNode; disabled?: boolean; onClick: () => void
@@ -47,9 +45,6 @@ export default function CardyChat({ currentMonth }: { currentMonth?: string }) {
     <header className="flex shrink-0 items-center gap-2 border-b px-4 py-3">
       <CardyLogo className="size-4 shrink-0" />
       {mobile ? <DrawerTitle className="shrink-0 text-sm">Cardy Agent</DrawerTitle> : <h2 className="shrink-0 text-sm font-semibold">Cardy Agent</h2>}
-      <Badge variant="secondary" className="min-w-0 shrink truncate text-muted-foreground">
-        {pageLabels[context.page]}{context.month && " · " + formatMonth(context.month)}
-      </Badge>
       <div className="ml-auto flex shrink-0 items-center">
         <HeaderButton label="전체 화면으로 열기" onClick={chat.maximize}><Maximize2Icon /></HeaderButton>
         <HeaderButton label="새 대화" disabled={busy} onClick={() => void chat.reset()}><RotateCwIcon /></HeaderButton>

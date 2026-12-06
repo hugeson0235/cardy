@@ -1,15 +1,6 @@
 import { useRoute } from "@/lib/router"
 import type { ChatContext } from "@/lib/api"
 
-export const pageLabels: Record<ChatContext["page"], string> = {
-  personal: "내 가계부",
-  group: "그룹 가계부",
-  cards: "카드 관리",
-  groups: "그룹 관리",
-  "group-detail": "그룹 상세",
-  chat: "Cardy Agent",
-}
-
 export const suggestions: Record<ChatContext["page"], string[]> = {
   personal: ["이번 달 지출 요약해 줘", "미분류 거래 확인해 줘", "거래 내역 새로고침해 줘", "그룹 가계부 목록 보여 줘"],
   group: ["그룹 지출 요약해 줘", "멤버별 지출 비교해 줘", "가장 큰 거래 찾아 줘", "미분류 거래 확인해 줘"],

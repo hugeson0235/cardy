@@ -3,11 +3,9 @@ import { Minimize2Icon, RotateCwIcon } from "lucide-react"
 import { ChatBody } from "@/components/chat/chat-body"
 import { useChatContext } from "@/components/chat/chat-context"
 import { SiteHeader } from "@/components/site-header"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useChatSession } from "@/hooks/use-chat"
-import { formatMonth } from "@/lib/format"
 
 export function ChatPage({ currentMonth }: { currentMonth?: string }) {
   const chat = useChatSession()
@@ -22,11 +20,6 @@ export function ChatPage({ currentMonth }: { currentMonth?: string }) {
   return (
     <div className="flex h-svh max-h-svh min-h-0 flex-col md:h-[calc(100svh-1rem)]">
       <SiteHeader title="Cardy Agent">
-        {context.month && (
-          <Badge variant="secondary" className="hidden text-muted-foreground sm:inline-flex">
-            {formatMonth(context.month)} 기준
-          </Badge>
-        )}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button type="button" variant="outline" size="sm" aria-label="새 대화" disabled={busy}

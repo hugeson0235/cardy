@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import cards, categories, dashboard, groups, identity, mcp
+from . import cards, categories, chat, dashboard, groups, identity, mcp
 from .assistant_gateway import LetsurGateway
 from .codef import create_provider
 from .config import Settings
@@ -64,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.db = db
     app.state.gateway = LetsurGateway.from_settings(settings)
+    app.state.chat_store = chat.ChatSessionStore()
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError):
@@ -101,6 +102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(groups.router)
     app.include_router(categories.router)
     app.include_router(dashboard.router)
+    app.include_router(chat.router)
     app.include_router(mcp.router)
     app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 

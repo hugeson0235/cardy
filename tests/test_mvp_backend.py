@@ -32,6 +32,9 @@ API_ROUTES = {
     ("POST", "/api/groups/join"),
     ("POST", "/api/groups/{group_id}/leave"),
     ("DELETE", "/api/groups/{group_id}/members/{user_id}"),
+    ("GET", "/api/chat/status"),
+    ("POST", "/api/chat"),
+    ("DELETE", "/api/chat/{conversation_id}"),
 }
 
 
@@ -43,14 +46,14 @@ class MvpBackendTest(unittest.TestCase):
         self.client = self.enterContext(TestClient(self.app))
         self.app.state.card_service.clock = lambda: datetime(2026, 12, 6, 10, tzinfo=UTC)
 
-    def test_exact_21_api_routes(self):
+    def test_exact_api_routes(self):
         routes = [
             (method, path)
             for path, operations in self.app.openapi()["paths"].items()
             if path.startswith("/api/")
             for method in operations
         ]
-        self.assertEqual(len(routes), 21)
+        self.assertEqual(len(routes), len(API_ROUTES))
         self.assertEqual({(method.upper(), path) for method, path in routes}, API_ROUTES)
         self.assertEqual(self.client.get("/healthz").json(), {"status": "ok"})
 

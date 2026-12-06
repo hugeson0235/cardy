@@ -45,6 +45,9 @@ class Settings:
     letsur_api_key: str = field(default="", repr=False)
     letsur_model: str = ""
     mcp_api_key: str = field(default="", repr=False)
+    bma_agent_url: str = ""
+    bma_api_key: str = field(default="", repr=False)
+    bma_timeout_seconds: int = 60
 
     @classmethod
     def from_env(cls):
@@ -69,6 +72,9 @@ class Settings:
             letsur_api_key=os.getenv("LETSUR_API_KEY", "").strip(),
             letsur_model=os.getenv("LETSUR_MODEL", "").strip(),
             mcp_api_key=os.getenv("MCP_API_KEY", "").strip(),
+            bma_agent_url=os.getenv("BMA_AGENT_URL", "").strip(),
+            bma_api_key=os.getenv("BMA_API_KEY", "").strip(),
+            bma_timeout_seconds=_number("BMA_TIMEOUT_SECONDS", 60, 5, 300),
         )
 
     def validate(self) -> None:
@@ -80,6 +86,13 @@ class Settings:
         if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None
                 or endpoint.query or endpoint.fragment):
             raise ValueError("LETSUR_BASE_URL must be an HTTPS URL without credentials, query or fragment")
+        if self.bma_agent_url:
+            bma = urlsplit(self.bma_agent_url)
+            local_host = bma.hostname in {"127.0.0.1", "localhost", "::1"}
+            allowed_schemes = {"http", "https"} if local_host and not (self.public_origin or self.secure_cookie) else {"https"}
+            if (bma.scheme not in allowed_schemes or not bma.hostname or bma.username is not None
+                    or bma.query or bma.fragment):
+                raise ValueError("BMA_AGENT_URL must be a valid HTTPS URL without credentials, query or fragment")
 
     def cipher(self) -> Fernet:
         if self.encryption_key:

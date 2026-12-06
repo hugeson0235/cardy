@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, type CSSProperties } from "react"
+import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react"
 import { AppSidebar } from "@/components/app-sidebar"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -11,6 +11,7 @@ import { LedgerSkeleton } from "@/components/ledger/ledger-states"
 import { LoadingSections } from "@/components/loading-sections"
 
 const LoginForm = lazy(() => import("@/components/login-form").then(m => ({ default: m.LoginForm })))
+const CardyChat = lazy(() => import("@/components/chat/cardy-chat"))
 const SignupForm = lazy(() => import("@/components/signup-form").then(m => ({ default: m.SignupForm })))
 const CardsPage = lazy(() => import("@/pages/cards-page").then(m => ({ default: m.CardsPage })))
 const GroupDetailPage = lazy(() => import("@/pages/group-detail-page").then(m => ({ default: m.GroupDetailPage })))
@@ -25,6 +26,7 @@ function Redirect({ to }: { to: string }) {
 export function App() {
   const { path, params } = useRoute()
   const { user, loading } = useAuth()
+  const [currentMonth, setCurrentMonth] = useState<string>()
   if (loading) return <div className="grid min-h-svh place-items-center"><Spinner aria-label="불러오는 중" /></div>
   const authPage = path === "/login" || path === "/signup"
   if (!user) {
@@ -46,10 +48,10 @@ export function App() {
   const id = Number(params.id)
   let page
   if (!window.location.hash) return <Redirect to="/" />
-  if (path === "/") page = <LedgerPage />
+  if (path === "/") page = <LedgerPage onCurrentMonth={setCurrentMonth} />
   else if (path === "/cards") page = <CardsPage />
   else if (path === "/groups") page = <GroupsPage />
-  else if (params.id && path.endsWith("/ledger")) page = <LedgerPage groupId={id} />
+  else if (params.id && path.endsWith("/ledger")) page = <LedgerPage groupId={id} onCurrentMonth={setCurrentMonth} />
   else if (params.id) page = <GroupDetailPage groupId={id} />
   else return <Redirect to="/" />
 
@@ -67,6 +69,7 @@ export function App() {
             {page}
           </Suspense>
         </SidebarInset>
+        <Suspense fallback={null}><CardyChat key={user.id} currentMonth={currentMonth} /></Suspense>
       </SidebarProvider>
     </GroupsProvider>
   )

@@ -99,6 +99,7 @@ class AccountSettingsTest(unittest.TestCase):
         data = self.owner.get("/api/account/export")
         self.assertEqual(data.status_code, 200, data.text)
         self.assertIn("attachment", data.headers["content-disposition"])
+        self.assertIn('filename="cardy-account.json"', data.headers["content-disposition"])
         self.assertEqual(data.json()["profile"]["name"], "기존 이름")
         self.assertEqual(data.json()["groups"][0]["name"], "공동 장부")
         for private in ("password_hash", "token_hash", "other@example.test", "connected_id"):

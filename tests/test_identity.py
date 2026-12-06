@@ -433,3 +433,32 @@ class SmtpMailerTest(unittest.TestCase):
             self.assertLess(operations.index("login"), operations.index("send_message"))
             server.send_message.return_value = {"guest@example.test": (550, b"Rejected")}
             self.assertEqual(SmtpMailer(settings).deliver(message), "failed")
+
+    def test_cardy_defaults_and_support_email_env_fallback(self):
+        self.assertEqual(Settings().mail_from, "cardy@localhost.invalid")
+        with self.assertRaisesRegex(ValueError, "MAIL_FROM"):
+            replace(Settings(), mail_mode="smtp", smtp_host="example.test",
+                    public_origin="https://ledger.example.test").validate()
+        with patch("ledger.config.load_dotenv"):
+            with patch.dict("os.environ", {"CARDY_SUPPORT_EMAIL": "help@cardy.test"}, clear=True):
+                self.assertEqual(Settings.from_env().support_email, "help@cardy.test")
+            with patch.dict("os.environ", {"CARDNOTE_SUPPORT_EMAIL": "legacy@cardy.test"}, clear=True):
+                self.assertEqual(Settings.from_env().support_email, "legacy@cardy.test")
+            with patch.dict(
+                "os.environ",
+                {"CARDY_SUPPORT_EMAIL": "help@cardy.test", "CARDNOTE_SUPPORT_EMAIL": "legacy@cardy.test"},
+                clear=True,
+            ):
+                self.assertEqual(Settings.from_env().support_email, "help@cardy.test")
+        with TemporaryDirectory() as directory:
+            app = create_app(Settings(db_path=Path(directory) / "brand.sqlite3", sync_enabled=False))
+            self.assertEqual(app.title, "Cardy")
+            with TestClient(app) as client:
+                response = client.post("/api/auth/register",
+                                       json={"email": "brand@example.test", "password": PASSWORD})
+                self.assertEqual(response.status_code, 201)
+                eml = next(app.state.mailer.directory.glob("*.eml"))
+                message = BytesParser(policy=policy.default).parsebytes(eml.read_bytes())
+                self.assertEqual(message["From"], "cardy@localhost.invalid")
+                self.assertIn("[Cardy]", message["Subject"])
+                self.assertIn("Cardy", message.get_content())

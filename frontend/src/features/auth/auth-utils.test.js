@@ -20,7 +20,7 @@ test("authTarget drops invalid tokens and preserves valid query context", () => 
     next: "/groups/2",
     account: "register",
   })
-  const parsed = new URL(result, "https://cardnote.local")
+  const parsed = new URL(result, "https://cardy.local")
   assert.equal(parsed.pathname, "/privacy")
   assert.equal(parsed.searchParams.has("invite"), false)
   assert.equal(parsed.searchParams.get("verify"), VALID_TOKEN)

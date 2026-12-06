@@ -14,7 +14,7 @@
 
 ### 발급사 로고와 이름 표시
 
-아래 파일은 `frontend/public/static/brand/`에 있습니다. 카드 연결과 관리에서 발급사를 식별할 수 있도록 가로형 로고를 같은 크기의 흰색 영역에 표시합니다. 카드 상세와 카드노트의 기본 카드 디자인에도 같은 표시를 사용합니다.
+아래 파일은 `frontend/public/static/brand/`에 있습니다. 카드 연결과 관리에서 발급사를 식별할 수 있도록 가로형 로고를 같은 크기의 흰색 영역에 표시합니다. 카드 상세와 Cardy의 기본 카드 디자인에도 같은 표시를 사용합니다.
 
 | 발급사 | 파일 | 출처와 이용 근거 |
 | --- | --- | --- |
@@ -24,13 +24,13 @@
 | BC카드 (`0305`) | `bc-card-wordmark-ko.png` | 공식 CI의 국문 `비씨카드` 로고타입을 원본의 색상과 비율을 유지해 투명 PNG로 출력했습니다. CI는 로고타입의 단독 표시를 안내합니다. [BC카드 로고타입 지침](https://www.bccard.com/app/card/html/company/en/cyber/ci/logotype/logotype.jsp) · [공식 CI 원본 ZIP](https://www.bccard.com/down/company/ci/ci.zip) |
 | 신한카드 (`0306`) | `shinhan-card-wordmark.gif` | 신한카드 공식 CI에서 심볼·시그니처와 별도로 제공하는 국문 로고타입입니다. [신한카드 CI 기본 체계](https://www.shinhancard.com/pconts/company/html/promotion/CI/ci_basic.html) · [국문 로고타입 GIF](https://www.shinhancard.com/pconts/company/images/contents/shc_logo_ko.gif) |
 | 우리카드 (`0309`) | `woori-card-signature-ko.png` | 우리카드 홈페이지가 사용하는 국문 가로형 시그니처 원본입니다. 공식 사이트는 권리를 유보합니다. [우리카드 공식 CI](https://pc.wooricard.com/dcpc/yh1/cid/cid04/ciintro/H1CID201S40.do) · [공식 PNG](https://pc.wooricard.com/dcpc/img/pc/common/h1_logo.png) |
-| 전북카드 (`0315`) | 카드노트 글꼴의 `JB카드` 표시 | 전북은행은 공식 CI의 무단 사용과 형태·색상 변경을 금지합니다. 카드 브랜드의 재사용 가능한 독립 이미지까지는 확인되지 않아 카드 사이트의 브랜드명을 카드노트 글꼴로 표시합니다. [전북은행 카드 페이지](https://www.jbbank.co.kr/CARD_MAIN.act) · [전북은행 CI 이용 안내](https://www.jbbank.co.kr/bank_info_coid_intr.act) |
+| 전북카드 (`0315`) | Cardy 글꼴의 `JB카드` 표시 | 전북은행은 공식 CI의 무단 사용과 형태·색상 변경을 금지합니다. 카드 브랜드의 재사용 가능한 독립 이미지까지는 확인되지 않아 카드 사이트의 브랜드명을 Cardy 글꼴로 표시합니다. [전북은행 카드 페이지](https://www.jbbank.co.kr/CARD_MAIN.act) · [전북은행 CI 이용 안내](https://www.jbbank.co.kr/bank_info_coid_intr.act) |
 
-표장의 권리는 각 권리자에게 있습니다. 카드노트는 단순 문자·기하 형태의 장식 요소를 발급사 안내에 한정해 사용합니다. 서체도안의 독립적인 예술성에 관한 판결과 제품을 안내하기 위한 표장 사용에 관한 판결을 참고했습니다. 개별 카드사의 재배포 허락이나 제휴를 의미하는 표시는 없습니다. [대법원 94누5632](https://www.law.go.kr/LSW/precInfoP.do?evtNo=94%EB%88%845632) · [대법원 2002다63640](https://www.law.go.kr/LSW/precInfoP.do?evtNo=2002%EB%8B%A463640)
+표장의 권리는 각 권리자에게 있습니다. Cardy는 단순 문자·기하 형태의 장식 요소를 발급사 안내에 한정해 사용합니다. 서체도안의 독립적인 예술성에 관한 판결과 제품을 안내하기 위한 표장 사용에 관한 판결을 참고했습니다. 개별 카드사의 재배포 허락이나 제휴를 의미하는 표시는 없습니다. [대법원 94누5632](https://www.law.go.kr/LSW/precInfoP.do?evtNo=94%EB%88%845632) · [대법원 2002다63640](https://www.law.go.kr/LSW/precInfoP.do?evtNo=2002%EB%8B%A463640)
 
 ## 공식 상품 및 로고 참고 자료
 
-아래 자료의 카드노트 배포용 복제 허락은 확인되지 않았습니다. 각 상품의 공식 페이지는 출처 확인과 상품 링크에 사용할 수 있습니다.
+아래 자료의 Cardy 배포용 복제 허락은 확인되지 않았습니다. 각 상품의 공식 페이지는 출처 확인과 상품 링크에 사용할 수 있습니다.
 
 | 발급사 | 공식 상품 | 이미지 출처 |
 | --- | --- | --- |
@@ -47,7 +47,7 @@
 ## 추가로 확인한 배포 경로
 
 - 서울시는 후불 기후동행카드 카드사별 디자인을 한 이미지로 공개했습니다. 이 이미지에는 서울시의 자유이용 허락 표시가 확인되지 않습니다. [서울시 후불 기후동행카드 기사](https://mediahub.seoul.go.kr/archives/2012755) · [서울시 저작권 정책](https://www.seoul.go.kr/helper/copyright.do)
-- 삼성카드와 신한카드가 제공한 보도자료에 실제 카드 사진이 있습니다. 배포사는 사진 이용 목적을 보도자료의 대중 홍보로 설명하며, 현행 약관은 보도자료 전문을 게재할 수 있는 조건을 명시합니다. 카드노트 화면에 개별 이미지를 사용해도 되는지는 확인되지 않았습니다. [삼성카드 1](https://www.newswire.co.kr/newsRead.php?no=633749) · [신한카드 Deep Dream](https://www.newswire.co.kr/newsRead.php?no=856645&picno=429589) · [뉴스와이어 저작권 안내](https://www.newswire.co.kr/?od=302) · [뉴스와이어 현행 약관](https://www.newswire.co.kr/?xd=34)
+- 삼성카드와 신한카드가 제공한 보도자료에 실제 카드 사진이 있습니다. 배포사는 사진 이용 목적을 보도자료의 대중 홍보로 설명하며, 현행 약관은 보도자료 전문을 게재할 수 있는 조건을 명시합니다. Cardy 화면에 개별 이미지를 사용해도 되는지는 확인되지 않았습니다. [삼성카드 1](https://www.newswire.co.kr/newsRead.php?no=633749) · [신한카드 Deep Dream](https://www.newswire.co.kr/newsRead.php?no=856645&picno=429589) · [뉴스와이어 저작권 안내](https://www.newswire.co.kr/?od=302) · [뉴스와이어 현행 약관](https://www.newswire.co.kr/?xd=34)
 - Evonet은 세 카드사의 결제 수단 표시 이미지를 결제 화면에서 사용하도록 제공합니다. 금융결제원 오픈뱅킹의 제2금융권 CI 파일은 중앙회·증권사 등의 로고를 포함합니다. [Evonet Payment Logo Centre](https://developer.evonetonline.com/docs/acceptance-marks) · [금융결제원 CI 공지](https://openapi.kftc.or.kr/support/notiDetail?bltn_seq_no=95)
 - 한국장학재단 교육급여 바우처 보도자료의 공공누리 제2유형 표시는 재단의 안내 자료에 적용됩니다. 본문은 세 카드사를 참여 기관으로 명시하지만 카드사 로고나 상품 디자인 파일을 제공하지 않습니다. [한국장학재단 교육급여 바우처 보도자료](https://www.kosaf.go.kr/ko/info.do?mode=view&page=10&pg=press01_02&seqNo=20713)
 - 신한카드가 출시한 트립패스 선불카드의 디자인은 공동 사업 발표와 한국디자인진흥원 수상작 소개에서 확인됩니다. 두 페이지에서 가계부 앱 배포를 허용하는 이미지 이용 조건은 확인되지 않았습니다. [신한카드 트립패스 보도자료](https://www.shinhancard.com/pconts/company/html/promotion/press/1233247_3999.html) · [한국디자인진흥원 트립패스 수상작](https://award.kidp.or.kr/Exhibit/index_gd_view.do?idx_exhibit=45766)

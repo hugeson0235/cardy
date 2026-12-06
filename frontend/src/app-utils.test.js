@@ -27,7 +27,7 @@ const flushMicrotasks = () => new Promise((resolve) => setTimeout(resolve, 0))
 test("deriveAppRouteState resolves titles, tokens, verifyNext, and group/transaction identifiers", () => {
   const unauth = deriveAppRouteState({ path: "/register", search: `?invite=${VALID_TOKEN}`, user: null })
   assert.equal(unauth.pageLabel, "회원가입")
-  assert.equal(unauth.documentTitle, "회원가입 · CardNote")
+  assert.equal(unauth.documentTitle, "회원가입 · Cardy")
   assert.equal(unauth.invitation, VALID_TOKEN)
   assert.equal(unauth.verifyNext, `/invite/${VALID_TOKEN}`)
   assert.equal(unauth.authLanding, true)

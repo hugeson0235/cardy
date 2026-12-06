@@ -84,7 +84,7 @@ def _link(request: Request, fragment: str) -> str:
 def _send(request: Request, recipient: str, subject: str, body: str) -> str:
     message = EmailMessage()
     try:
-        message["From"] = request.app.state.settings.mail_from or "cardnote@localhost.invalid"
+        message["From"] = request.app.state.settings.mail_from or "cardy@localhost.invalid"
         senders = message["From"].addresses
         if len(senders) != 1 or not senders[0].username or not senders[0].domain:
             return "failed"
@@ -100,29 +100,29 @@ def _send(request: Request, recipient: str, subject: str, body: str) -> str:
 
 def verification_email(request: Request, email: str, token: str, invite_token: str | None = None) -> str:
     fragment = f"/verify/{token}" + (f"?invite={invite_token}" if invite_token else "")
-    return _send(request, email, "[카드노트] 이메일 주소를 인증해 주세요", (
-        "카드노트에 가입해 주셔서 고마워요. 아래 링크를 열고 가입한 계정으로 로그인하면 이메일 인증이 완료돼요.\n\n"
+    return _send(request, email, "[Cardy] 이메일 주소를 인증해 주세요", (
+        "Cardy에 가입해 주셔서 고마워요. 아래 링크를 열고 가입한 계정으로 로그인하면 이메일 인증이 완료돼요.\n\n"
         f"{_link(request, fragment)}\n\n"
         "링크는 24시간 동안 한 번 사용할 수 있어요. 가입을 요청하지 않았다면 이 메일을 무시해 주세요.\n"
     ))
 
 
 def password_reset_email(request: Request, email: str, token: str) -> str:
-    return _send(request, email, "[카드노트] 비밀번호 재설정", (
-        "아래 링크에서 카드노트의 새 비밀번호를 설정할 수 있어요.\n\n"
+    return _send(request, email, "[Cardy] 비밀번호 재설정", (
+        "아래 링크에서 Cardy의 새 비밀번호를 설정할 수 있어요.\n\n"
         f"{_link(request, f'/reset/{token}')}\n\n"
         "링크는 30분 동안 한 번 사용할 수 있어요. 재설정을 요청하지 않았다면 이 메일을 무시해 주세요.\n"
     ))
 
 
 def support_email(request: Request, reference: str, reply_email: str, body: str) -> str:
-    return _send(request, request.app.state.settings.support_email, f"[카드노트 문의] {reference}",
+    return _send(request, request.app.state.settings.support_email, f"[Cardy 문의] {reference}",
                  f"답변 받을 이메일: {reply_email}\n\n{body}\n")
 
 
 def invitation_email(request: Request, email: str, token: str, group: str, inviter: str) -> str:
-    return _send(request, email, "[카드노트] 그룹 장부에 초대받았어요", (
-        f"{inviter} 님이 카드노트 그룹 ‘{group}’에 초대했어요.\n"
+    return _send(request, email, "[Cardy] 그룹 장부에 초대받았어요", (
+        f"{inviter} 님이 Cardy 그룹 ‘{group}’에 초대했어요.\n"
         "아래 링크에서 이 메일을 받은 주소로 로그인하거나 가입하고, 이메일 인증을 마치면 참여할 수 있어요.\n\n"
         f"{_link(request, f'/invite/{token}')}\n\n"
         "초대 링크는 7일 동안 한 번 사용할 수 있어요.\n"

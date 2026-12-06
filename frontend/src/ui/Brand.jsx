@@ -19,7 +19,7 @@ const brandSizes = {
 }
 
 /**
- * Architectural geometric ledger emblem and CardNote wordmark.
+ * Architectural geometric ledger emblem and Cardy wordmark.
  */
 export function Brand({ light = false, size = "default", className }) {
   const scale = brandSizes[size] ?? brandSizes.default
@@ -52,7 +52,7 @@ export function Brand({ light = false, size = "default", className }) {
           light ? "text-white" : "text-ink",
         )}
       >
-        CardNote
+        Cardy
       </strong>
     </span>
   )

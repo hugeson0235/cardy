@@ -121,7 +121,7 @@ const FOOTER_LINK_CLASS =
 export function AuthShell({ children, navigate, context }) {
   return (
     <main
-      aria-label="CardNote 계정"
+      aria-label="Cardy 계정"
       className="min-h-dvh bg-surface min-[821px]:grid min-[821px]:grid-cols-[44%_56%]"
     >
       <aside className="hidden min-[821px]:flex min-[821px]:flex-col min-[821px]:justify-between bg-accent px-7 py-10 text-white lg:px-10 xl:px-12 xl:py-12">

@@ -43,7 +43,7 @@ const DEFAULT_PLATE_TONE = {
 }
 
 /**
- * Uniform white plaque rendering approved issuer wordmarks or crisp CardNote typography fallback (`JB카드`).
+ * Uniform white plaque rendering approved issuer wordmarks or crisp Cardy typography fallback (`JB카드`).
  */
 export function IssuerMark({ code, name, className }) {
   const [failedFile, setFailedFile] = useState("")
@@ -123,7 +123,7 @@ export function CardPreview({ card, className }) {
         )}
         <div className="flex min-w-0 items-baseline justify-between gap-2">
           <span className={cn("text-[13px] font-semibold tracking-[-0.02em]", tone.sub)}>
-            CardNote
+            Cardy
           </span>
           <span className="tabular-nums text-[13px] font-semibold tracking-[0.04em] whitespace-nowrap">
             {card?.masked_number || "••••"}

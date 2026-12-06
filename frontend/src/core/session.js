@@ -7,7 +7,7 @@ import { carriesAccountHistory, currentRoute } from "./navigation.js"
  */
 export function accountUpdateKey() {
   const mount = location.pathname.replace(/\/+$/, "") || "/"
-  return `cardnote:account-update:${mount}`
+  return `cardy:account-update:${mount}`
 }
 
 /**
@@ -26,7 +26,7 @@ export function announceAccountUpdate(kind) {
  */
 export function safeCurrentRoute(historyScope, { reset = false } = {}) {
   const route = currentRoute()
-  const routeOwner = history.state?.cardnoteOwner
+  const routeOwner = history.state?.cardyOwner
   if (carriesAccountHistory(route.path) && (reset || (routeOwner != null && routeOwner !== historyScope))) {
     const url = new URL(location.href)
     url.searchParams.delete("invite")

@@ -63,7 +63,7 @@ function RouteRecovery({ destination, navigate, signedIn = false }) {
 }
 
 /**
- * Root CardNote application orchestrating session lifecycle, cross-tab sync, hash routing, and AppShell views.
+ * Root Cardy application orchestrating session lifecycle, cross-tab sync, hash routing, and AppShell views.
  */
 export default function Application() {
   const [route, setRoute] = useState(currentRoute)
@@ -109,12 +109,12 @@ export default function Application() {
     const previous = currentRoute()
     const state = replace
       ? { ...history.state }
-      : { cardnotePrevious: routeTarget(previous.path, previous.search) }
+      : { cardyPrevious: routeTarget(previous.path, previous.search) }
     const activeScope = sessionRef.current.user?.history_scope
     if (activeScope && carriesAccountHistory(target.split("?", 1)[0])) {
-      state.cardnoteOwner = activeScope
+      state.cardyOwner = activeScope
     } else {
-      delete state.cardnoteOwner
+      delete state.cardyOwner
     }
     history[replace ? "replaceState" : "pushState"](state, "", url)
     setRoute(currentRoute())
@@ -259,7 +259,7 @@ export default function Application() {
 
   const back = useCallback(
     (fallback = "/ledger") => {
-      if (history.state?.cardnotePrevious) history.back()
+      if (history.state?.cardyPrevious) history.back()
       else navigate(fallback, { replace: true })
     },
     [navigate],
@@ -292,8 +292,8 @@ export default function Application() {
   }, [getGroupsCoordinator])
 
   useEffect(() => {
-    if (historyScope && carriesAccountHistory(route.path) && history.state?.cardnoteOwner !== historyScope) {
-      history.replaceState({ ...history.state, cardnoteOwner: historyScope }, "", location.href)
+    if (historyScope && carriesAccountHistory(route.path) && history.state?.cardyOwner !== historyScope) {
+      history.replaceState({ ...history.state, cardyOwner: historyScope }, "", location.href)
     }
     if (userId && route.path.startsWith("/ledger")) {
       setLedgerDestination(routeTarget("/ledger", route.search))

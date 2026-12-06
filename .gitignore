@@ -5,8 +5,9 @@ __pycache__/
 .pytest_cache/
 .coverage
 data/
-*.sqlite3
-*.sqlite3-*
+backups/
+.superpowers/
+*.sqlite3*
 *.key
 frontend/node_modules/
 frontend/dist/

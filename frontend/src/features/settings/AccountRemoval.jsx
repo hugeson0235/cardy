@@ -134,7 +134,7 @@ export function AccountRemoval({ navigate, onAccountDeleted }) {
           if (!nextOpen && !busy) closeModal()
         }}
         onCloseAutoFocus={restoreToOpener}
-        title="CardNote 계정을 삭제할까요?"
+        title="Cardy 계정을 삭제할까요?"
         description="카드사 연결을 모두 해제한 뒤 삭제할 수 있어요. 삭제하면 내 프로필, 카드와 거래, 그룹 참여 기록을 이 계정에서 복구할 수 없어요."
       >
         <form className="grid gap-4" onSubmit={remove} aria-busy={busy}>

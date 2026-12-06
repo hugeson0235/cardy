@@ -45,7 +45,7 @@ class Settings:
     letsur_api_key: str = field(default="", repr=False)
     letsur_model: str = ""
     mail_mode: str = "mailbox"
-    mail_from: str = "cardnote@localhost.invalid"
+    mail_from: str = "cardy@localhost.invalid"
     mail_test_directory: str = ""
     smtp_host: str = ""
     smtp_port: int = 587
@@ -78,14 +78,14 @@ class Settings:
             letsur_api_key=os.getenv("LETSUR_API_KEY", "").strip(),
             letsur_model=os.getenv("LETSUR_MODEL", "").strip(),
             mail_mode=os.getenv("MAIL_MODE", "").strip().lower() or default_mail_mode,
-            mail_from=os.getenv("MAIL_FROM", "cardnote@localhost.invalid").strip(),
+            mail_from=os.getenv("MAIL_FROM", "cardy@localhost.invalid").strip(),
             mail_test_directory=os.getenv("MAIL_TEST_DIRECTORY", "").strip(),
             smtp_host=os.getenv("SMTP_HOST", "").strip(),
             smtp_port=_number("SMTP_PORT", 587, 1, 65535),
             smtp_security=os.getenv("SMTP_SECURITY", "starttls").strip().lower(),
             smtp_username=os.getenv("SMTP_USERNAME", "").strip(),
             smtp_password=os.getenv("SMTP_PASSWORD", ""),
-            support_email=os.getenv("CARDNOTE_SUPPORT_EMAIL", "").strip(),
+            support_email=(os.getenv("CARDY_SUPPORT_EMAIL", "").strip() or os.getenv("CARDNOTE_SUPPORT_EMAIL", "").strip()),
         )
 
     def validate(self) -> None:
@@ -102,7 +102,7 @@ class Settings:
         if self.mail_mode == "smtp":
             if self.smtp_security not in {"starttls", "ssl"}:
                 raise ValueError("SMTP_SECURITY must be starttls or ssl")
-            if not self.smtp_host or not self.mail_from or self.mail_from == "cardnote@localhost.invalid":
+            if not self.smtp_host or not self.mail_from or self.mail_from == "cardy@localhost.invalid":
                 raise ValueError("MAIL_FROM and SMTP_HOST are required for SMTP")
             origin = urlsplit(self.public_origin)
             if (origin.scheme not in {"http", "https"} or not origin.hostname or origin.username is not None

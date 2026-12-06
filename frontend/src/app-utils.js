@@ -80,7 +80,7 @@ export function deriveAppRouteState({ path = "/ledger", search = "", user, group
     userId,
     verified,
     pageLabel,
-    documentTitle: `${pageLabel} · CardNote`,
+    documentTitle: `${pageLabel} · Cardy`,
     emailToken: path.match(/^\/settings\/email\/(.+)$/)?.[1],
   }
 }

@@ -530,7 +530,7 @@ def export_personal_dashboard(request: Request, query: Annotated[DashboardQuery,
                          _csv_text(row.get("card_masked_number")), MAJOR_NAMES.get(category["major_id"], "미분류"),
                          MINOR_NAMES.get(category["minor_id"], ""), row["currency"], row["amount_minor"], row["net_minor"],
                          int(row["net_estimated"]), row["status"], report["period"]["from"], report["period"]["to"]))
-    return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=cardnote-transactions.csv"})
+    return Response(output.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=cardy-transactions.csv"})
 
 
 @router.post("/personal/categories/retry")

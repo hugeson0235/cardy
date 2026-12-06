@@ -58,7 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # Durable leases expire if an in-flight provider request is interrupted.
                 pass
 
-    app = FastAPI(title="카드노트", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Cardy", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.db = db
     app.state.gateway = LetsurGateway.from_settings(settings)
@@ -108,7 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def homepage():
         entry = _STATIC / "ui-index.html"
         if not entry.is_file():
-            return PlainTextResponse("카드노트 화면을 준비 중입니다.", status_code=503,
+            return PlainTextResponse("Cardy 화면을 준비 중입니다.", status_code=503,
                                      headers={"Cache-Control": "no-store"})
         return FileResponse(entry, media_type="text/html", headers={"Cache-Control": "no-cache"})
 

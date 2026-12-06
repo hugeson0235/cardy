@@ -141,7 +141,7 @@ export function RecoveryForm({ resetToken, email, setEmail, login, forgot, navig
       <AuthHeading>{resetToken ? "새 비밀번호 설정" : "비밀번호 재설정"}</AuthHeading>
       <p className="mt-2.5 text-sm leading-[1.6] text-ink-secondary break-words">
         {resetToken
-          ? "카드노트에서 사용할 새 비밀번호를 입력해 주세요."
+          ? "Cardy에서 사용할 새 비밀번호를 입력해 주세요."
           : "재설정 링크를 받으려면 인증을 마친 로그인 이메일을 입력해 주세요."}
       </p>
 

@@ -1,5 +1,5 @@
 /**
- * Perform a same-origin JSON API request under `./api/` with CardNote error normalization.
+ * Perform a same-origin JSON API request under `./api/` with Cardy error normalization.
  */
 export async function request(path, { method = "GET", body, signal } = {}) {
   const response = await fetch(`./api/${path.replace(/^\/?(?:api\/)?/, "")}`, {

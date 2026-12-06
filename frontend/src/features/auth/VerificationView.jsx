@@ -470,7 +470,7 @@ export function Verification({
                         스팸함 확인
                       </summary>
                       <p className="mt-1 max-w-[34ch] text-[13px] leading-[1.55] text-ink-secondary">
-                        스팸함과 프로모션함에서 ‘카드노트’를 검색해 보세요. 메일이 여러 통이라면 가장 최근 링크를 열어 주세요.
+                        스팸함과 프로모션함에서 ‘Cardy’를 검색해 보세요. 메일이 여러 통이라면 가장 최근 링크를 열어 주세요.
                       </p>
                     </details>
                   </div>

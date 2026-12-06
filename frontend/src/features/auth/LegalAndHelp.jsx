@@ -34,7 +34,7 @@ export function ServicePolicy({ path, help, navigate }) {
             <section className="grid gap-1.5">
               <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">카드 연결과 거래</h2>
               <p>
-                카드사 연결 시 금융 데이터 연동사 CODEF에 카드사 아이디와 암호화된 비밀번호를 보내요. 카드노트는 연결 ID와 카드 조회 식별자를 암호화해 저장해요. 카드 등록이나 연결을 해제하면 새 수집이 중단되고 기존 거래는 계속 조회할 수 있어요.
+                카드사 연결 시 금융 데이터 연동사 CODEF에 카드사 아이디와 암호화된 비밀번호를 보내요. Cardy는 연결 ID와 카드 조회 식별자를 암호화해 저장해요. 카드 등록이나 연결을 해제하면 새 수집이 중단되고 기존 거래는 계속 조회할 수 있어요.
               </p>
             </section>
             <section className="grid gap-1.5">
@@ -47,9 +47,9 @@ export function ServicePolicy({ path, help, navigate }) {
         ) : (
           <>
             <section className="grid gap-1.5">
-              <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">카드노트 계정</h2>
+              <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">Cardy 계정</h2>
               <p>
-                카드노트는 개인의 카드 지출을 정리하고 사용자가 선택한 범위의 거래를 그룹과 공유하는 가계부예요. 본인이 사용할 수 있는 이메일과 카드사 계정을 연결해 주세요.
+                Cardy는 개인의 카드 지출을 정리하고 사용자가 선택한 범위의 거래를 그룹과 공유하는 가계부예요. 본인이 사용할 수 있는 이메일과 카드사 계정을 연결해 주세요.
               </p>
             </section>
             <section className="grid gap-1.5">

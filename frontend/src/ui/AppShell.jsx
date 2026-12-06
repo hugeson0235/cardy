@@ -206,7 +206,7 @@ export function AppShell({
           <InternalLink
             to={ledgerDestination}
             navigate={navigate}
-            aria-label="CardNote 홈"
+            aria-label="Cardy 홈"
             className="inline-flex rounded-[var(--radius-control)] p-1"
           >
             <Brand />
@@ -254,7 +254,7 @@ export function AppShell({
           <InternalLink
             to={ledgerDestination}
             navigate={navigate}
-            aria-label="CardNote 홈"
+            aria-label="Cardy 홈"
             className="inline-flex min-h-[44px] items-center rounded-[var(--radius-control)] py-1"
           >
             <Brand size="sm" />

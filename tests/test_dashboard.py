@@ -345,6 +345,7 @@ class DashboardApiTests(unittest.TestCase):
         self.transaction(card, "2026-09-08", 500, merchant="제외")
         response = self.client.get(PERSONAL + "/export", params={"from": "2026-09-01", "to": "2026-09-04", "limit": 1, "offset": 1})
         assert response.status_code == 200
+        assert response.headers["content-disposition"] == "attachment; filename=cardy-transactions.csv"
         import csv
         from io import StringIO
         rows = list(csv.DictReader(StringIO(response.content.decode("utf-8-sig"))))

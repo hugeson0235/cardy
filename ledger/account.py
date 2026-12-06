@@ -195,8 +195,8 @@ def request_email_change(data: EmailChangeInput, request: Request, user: dict = 
             raise HTTPException(409, "확인 메일을 보내는 중이에요. 잠시 후 받은편지함을 확인해 주세요.")
 
     try:
-        status = _send(request, email, "[카드노트] 새 로그인 이메일을 확인해 주세요", (
-            "카드노트 로그인 이메일 변경 요청을 받았어요. 현재 로그인 이메일로 로그인한 상태에서 "
+        status = _send(request, email, "[Cardy] 새 로그인 이메일을 확인해 주세요", (
+            "Cardy 로그인 이메일 변경 요청을 받았어요. 현재 로그인 이메일로 로그인한 상태에서 "
             "아래 링크를 열어 새 주소를 확인해 주세요.\n\n"
             f"{_link(request, f'/settings/email/{token}')}\n\n"
             "링크는 30분 동안 한 번 사용할 수 있어요. 요청하지 않았다면 건너뛰어 주세요.\n"
@@ -297,7 +297,7 @@ def export_data(request: Request, user: dict = Depends(require_verified_user)) -
                         "sharing_rule": json.loads(row["filter_json"]) if row["filter_json"] else None}
                        for row in memberships],
         }
-    return JSONResponse(payload, headers={"Content-Disposition": 'attachment; filename="cardnote-account.json"'})
+    return JSONResponse(payload, headers={"Content-Disposition": 'attachment; filename="cardy-account.json"'})
 
 
 @router.delete("", status_code=204)

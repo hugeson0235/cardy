@@ -61,8 +61,8 @@ export function CredentialsForm({
           : invitation
             ? "초대받은 이메일로 로그인하거나 가입해 주세요."
             : create
-              ? "카드노트에서 카드 지출을 정리해 보세요."
-              : "이메일과 비밀번호로 카드노트에 접속하세요."}
+              ? "Cardy에서 카드 지출을 정리해 보세요."
+              : "이메일과 비밀번호로 Cardy에 접속하세요."}
       </p>
 
       <form onSubmit={submit} className="mt-6 grid gap-4">

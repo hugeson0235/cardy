@@ -36,10 +36,12 @@ export const getCategories = (signal) => request("categories", "GET", { signal }
 export const setCategory = (id, major_id, minor_id) =>
   request(`transactions/${id}/category`, "PUT", { body: { major_id, minor_id } })
 
-function dashboard(path, { month, q, major_id, date, limit = 100, offset = 0 }, signal) {
+function dashboard(path, { month, q, major_id, minor_id, card_id, date, limit = 100, offset = 0 }, signal) {
   const query = new URLSearchParams({ month, limit, offset })
   if (q) query.set("q", q)
   if (major_id) query.set("major_id", major_id)
+  if (minor_id) query.set("minor_id", minor_id)
+  if (card_id) query.set("card_id", card_id)
   if (date) query.set("date", date)
   return request(`dashboard/${path}?${query}`, "GET", { signal })
 }

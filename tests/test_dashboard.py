@@ -135,6 +135,34 @@ class DashboardApiTests(unittest.TestCase):
         self.assertEqual((row["major_id"], row["minor_id"]), category)
         self.assertEqual((row["category_source"], row["category_state"]), ("manual", "classified"))
 
+    def test_personal_minor_and_card_filters_compose_across_periods(self):
+        card_a = self.card(label="신한 체크")
+        card_b = self.card(label="국민 신용")
+        empty_card = self.card(label="새 카드")
+        cafe = self.transaction(card_a, "2026-09-09", 5000, merchant="스타벅스", category=("food", "cafe"))
+        dining = self.transaction(card_b, "2026-09-09", 12000, merchant="식당", category=("food", "dining"))
+        major_only = self.transaction(card_a, "2026-09-09", 3000, merchant="간식", category=("food", None))
+        self.transaction(card_a, "2026-09-09", 1000)
+        self.transaction(card_b, "2026-09-09", 7000, category=("food", "cafe"))
+        self.transaction(card_a, "2026-08-09", 4000, category=("food", "cafe"))
+        self.transaction(card_b, "2026-08-09", 8000, category=("food", "cafe"))
+        self.transaction(card_a, "2026-08-09", 6000, category=("food", "dining"))
+
+        filtered = self.dashboard(major_id="food", minor_id="cafe", card_id=card_a)
+        self.assertEqual([row["id"] for row in filtered["transactions"]], [cafe])
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(filtered["totals"][0]["net_minor"], 5000)
+        self.assertEqual(filtered["previous_totals"][0]["net_minor"], 4000)
+        self.assertEqual([card["id"] for card in filtered["cards"]], [card_a, card_b, empty_card])
+
+        unspecified = self.dashboard(minor_id="unspecified")
+        self.assertEqual([row["id"] for row in unspecified["transactions"]], [major_only])
+
+        by_card = self.dashboard(minor_id="dining", card_id=card_b)
+        self.assertEqual([row["id"] for row in by_card["transactions"]], [dining])
+        self.assertEqual(by_card["cards"][1]["issuer_name"], "NH농협카드")
+        self.assertEqual(self.dashboard(month="2026-10", card_id=empty_card)["cards"], filtered["cards"])
+
     def test_group_dashboard_shares_member_history_in_current_mode(self):
         guest = TestClient(self.client.app)
         outsider = TestClient(self.client.app)
@@ -160,11 +188,17 @@ class DashboardApiTests(unittest.TestCase):
             )
         owner_card = self.card()
         guest_card = self.card(guest_id, registered=0)
-        owner_transaction = self.transaction(owner_card, "2026-08-02", 100, merchant="공유 상점")
-        guest_transaction = self.transaction(guest_card, "2026-08-03", 300, owner=guest_id, merchant="공유 상점")
-        self.transaction(guest_card, "2026-08-04", 900, owner=guest_id)
-        self.transaction(self.card(guest_id, mode="sandbox"), "2026-08-03", 500, owner=guest_id, merchant="공유 상점")
-        self.transaction(self.card(outsider_id), "2026-08-03", 700, owner=outsider_id, merchant="공유 상점")
+        guest_unregistered = self.card(guest_id, registered=0, label="미등록 카드")
+        guest_other_mode = self.card(guest_id, mode="sandbox")
+        outsider_card = self.card(outsider_id)
+        cafe = ("food", "cafe")
+        owner_transaction = self.transaction(owner_card, "2026-08-02", 100, merchant="공유 상점", category=cafe)
+        guest_transaction = self.transaction(
+            guest_card, "2026-08-03", 300, owner=guest_id, merchant="공유 상점", category=cafe,
+        )
+        self.transaction(guest_card, "2026-08-04", 900, owner=guest_id, category=("food", "dining"))
+        self.transaction(guest_other_mode, "2026-08-03", 500, owner=guest_id, merchant="공유 상점", category=cafe)
+        self.transaction(outsider_card, "2026-08-03", 700, owner=outsider_id, merchant="공유 상점", category=cafe)
 
         url = f"/api/dashboard/groups/{group_id}"
         dashboard = self.dashboard(url, guest, month="2026-08", q="공유")
@@ -181,9 +215,22 @@ class DashboardApiTests(unittest.TestCase):
             {"id": guest_id, "name": "참여자", "role": "member", "transaction_count": 1,
              "totals": [{"currency": "KRW", "net_minor": 300, "estimated_count": 0, "count": 1}]},
         ])
+        self.assertEqual(
+            [(card["id"], card["owner_id"], card["owner_name"]) for card in dashboard["cards"]],
+            [(owner_card, self.owner, "소유자"), (guest_card, guest_id, "참여자")],
+        )
+        filtered = self.dashboard(url, month="2026-08", minor_id="cafe", card_id=guest_card)
+        self.assertEqual([row["id"] for row in filtered["transactions"]], [guest_transaction])
+        self.assertEqual([member["transaction_count"] for member in filtered["members"]], [0, 1])
+        self.assertEqual(filtered["cards"], dashboard["cards"])
+        for invisible_card in (guest_unregistered, guest_other_mode, outsider_card):
+            with self.subTest(card_id=invisible_card):
+                self.assertEqual(self.dashboard(url, month="2026-08", card_id=invisible_card)["total"], 0)
+        self.assertEqual(self.dashboard(client=guest, month="2026-08", card_id=guest_card)["total"], 0)
+        self.assertEqual(self.dashboard(client=guest, month="2026-08")["cards"], [])
         self.assertEqual(self.dashboard(url, guest, date="2026-08-03", q="공유")["total"], 1)
         self.assertEqual(self.dashboard(url, month="2026-08")["total"], 3)
-        self.assertEqual(outsider.get(url).status_code, 404)
+        self.assertEqual(outsider.get(url, params={"card_id": guest_card}).status_code, 404)
         self.assertEqual(outsider.get(PERSONAL, params={"month": "2026-08"}).json()["total"], 1)
 
     def test_dashboard_routes_require_authentication_and_validate_query(self):
@@ -191,6 +238,9 @@ class DashboardApiTests(unittest.TestCase):
         self.addCleanup(anonymous.close)
         self.assertEqual(anonymous.get(PERSONAL).status_code, 401)
         self.assertEqual(anonymous.get("/api/dashboard/groups/1").status_code, 401)
-        for query in ({"limit": 201}, {"offset": -1}, {"month": "0000-01"}, {"date": "20260909"}):
+        for query in (
+            {"limit": 201}, {"offset": -1}, {"month": "0000-01"}, {"date": "20260909"},
+            {"minor_id": "x" * 33}, {"card_id": 0}, {"card_id": 2**63},
+        ):
             with self.subTest(query=query):
                 self.assertEqual(self.client.get(PERSONAL, params=query).status_code, 422)

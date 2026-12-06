@@ -280,10 +280,11 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
               </button>
             </div>
             <TransactionsList
-              key={`${month}:${date}`}
+              key={month}
               month={month}
               groupId={groupId}
               categories={categories}
+              cards={data?.cards ?? []}
               date={date}
               onClearDate={() => setDate("")}
               onEdit={reload}

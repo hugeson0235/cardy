@@ -210,11 +210,14 @@ class McpTest(unittest.TestCase):
         for code in ISSUER_CODES:
             self.assertIn(code, by_name["cards_connect"]["description"])
         self.assertIn("공유", by_name["groups_join"]["description"])
-        query_schema = by_name["dashboard_group"]["inputSchema"]
-        self.assertEqual(set(query_schema["required"]), {"session_token", "group_id"})
-        self.assertEqual(set(query_schema["properties"]), {
-            "session_token", "group_id", "month", "q", "major_id", "date", "limit", "offset",
-        })
+        for name, scope in (("dashboard_personal", set()), ("dashboard_group", {"group_id"})):
+            with self.subTest(dashboard=name):
+                query_schema = by_name[name]["inputSchema"]
+                self.assertEqual(set(query_schema["required"]), {"session_token"} | scope)
+                self.assertEqual(set(query_schema["properties"]), {
+                    "session_token", "month", "q", "major_id", "minor_id", "card_id", "date", "limit", "offset",
+                } | scope)
+                self.assertIn("unspecified", query_schema["properties"]["minor_id"].get("description", ""))
 
     def test_tools_require_a_live_argument_token_and_ignore_browser_cookie(self):
         cookie_login = self.client.post("/api/auth/register", json={"email": "browser@example.test", "password": PASSWORD})
@@ -289,12 +292,14 @@ class McpTest(unittest.TestCase):
         txn = page["transactions"][0]
         filters = {"date": txn["occurred_on"], "q": txn["merchant"]}
         self.assertTrue(self.call("dashboard_personal", **filters, **auth)["transactions"])
-        category = self.call("categories_list", **auth)["categories"][0]
-        changed = self.call("transaction_update_category", transaction_id=txn["id"], major_id=category["id"],
-                            minor_id=category["minors"][0]["id"], **auth)
+        self.assertTrue(self.call("categories_list", **auth)["categories"])
+        changed = self.call("transaction_update_category", transaction_id=txn["id"], major_id="finance",
+                            minor_id="card_fees", **auth)
         self.assertEqual(changed["category_source"], "manual")
-        cleared = self.call("transaction_update_category", transaction_id=txn["id"], major_id=None, **auth)
-        self.assertIsNone(cleared["major_id"])
+        filtered = self.call("dashboard_personal", **filters, minor_id="card_fees", card_id=card_id, **auth)
+        self.assertEqual([row["id"] for row in filtered["transactions"]], [txn["id"]])
+        self.assertEqual([card["id"] for card in filtered["cards"]], [card_id])
+        self.call("dashboard_personal", card_id=str(card_id), error=True, **auth)
 
         group_id = self.call("groups_create", name="공동 가계부", **auth)["group"]["id"]
         code = self.call("groups_create_invite_code", group_id=group_id, **auth)["invite_code"]
@@ -322,6 +327,13 @@ class McpTest(unittest.TestCase):
         self.assertEqual({txn["owner_id"] for txn in shared["transactions"]}, {owner_id, guest_id})
         self.assertEqual(shared["total"], baseline["total"] + guest_personal["total"])
         self.assertTrue(all("email" not in member for member in shared["members"]))
+        filtered = self.call("dashboard_group", group_id=group_id, **filters, minor_id="card_fees",
+                             card_id=card_id, **guest_auth)
+        self.assertEqual([row["id"] for row in filtered["transactions"]], [txn["id"]])
+        self.assertEqual([(card["id"], card["owner_id"]) for card in filtered["cards"]],
+                         [(card_id, owner_id), (guest_card["id"], guest_id)])
+        cleared = self.call("transaction_update_category", transaction_id=txn["id"], major_id=None, **auth)
+        self.assertIsNone(cleared["major_id"])
         self.assertTrue(self.call("groups_remove_member", group_id=group_id, user_id=guest_id, **auth)["ok"])
         self.assertIsNone(self.call("groups_detail", group_id=group_id, **auth)["group"]["invite_code"])
         self.call("groups_join", invite_code=code, error=True, **guest_auth)

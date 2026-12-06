@@ -26,6 +26,14 @@ class DashboardQuery(BaseModel):
     month: str | None = Field(default=None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
     q: str = Field(default="", max_length=150)
     major_id: str | None = Field(default=None, max_length=32)
+    minor_id: str | None = Field(
+        default=None, max_length=32,
+        description="소분류 ID. 대분류만 있고 소분류가 없는 거래는 unspecified로 조회합니다.",
+    )
+    card_id: int | None = Field(
+        default=None, ge=1, le=2**63 - 1,
+        description="가계부 응답의 cards에 표시된 카드 ID. 생략하면 모든 카드의 거래를 조회합니다.",
+    )
     date_filter: date | None = Field(default=None, validation_alias=AliasChoices("date", "day"))
     limit: int = Field(default=100, ge=1, le=200)
     offset: int = Field(default=0, ge=0)
@@ -41,9 +49,12 @@ class DashboardQuery(BaseModel):
         return value
 
 
-def _validated_query(month, q, major_id, date_filter, limit, offset) -> DashboardQuery:
+def _validated_query(month, q, major_id, minor_id, card_id, date_filter, limit, offset) -> DashboardQuery:
     try:
-        return DashboardQuery(month=month, q=q, major_id=major_id, date=date_filter, limit=limit, offset=offset)
+        return DashboardQuery(
+            month=month, q=q, major_id=major_id, minor_id=minor_id, card_id=card_id,
+            date=date_filter, limit=limit, offset=offset,
+        )
     except ValidationError:
         raise HTTPException(422, "조회 조건을 확인해 주세요.") from None
 
@@ -105,6 +116,14 @@ def _query_rows(
     elif query.major_id is not None:
         conditions.append("tc.major_id = ?")
         params.append(query.major_id)
+    if query.minor_id == "unspecified":
+        conditions.append("tc.major_id IS NOT NULL AND tc.minor_id IS NULL")
+    elif query.minor_id is not None:
+        conditions.append("tc.minor_id = ?")
+        params.append(query.minor_id)
+    if query.card_id is not None:
+        conditions.append("t.card_id = ?")
+        params.append(query.card_id)
 
     return connection.execute(
         f"""SELECT t.id, t.occurred_on, t.occurred_at, t.merchant, t.currency,
@@ -136,6 +155,37 @@ def _sorted_totals(totals: Totals) -> list[dict]:
     return [totals[code] for code in sorted(totals)]
 
 
+def _scope_cards(connection: sqlite3.Connection, mode: str, user_id: int, group_id: int | None) -> list[dict]:
+    if group_id is None:
+        rows = connection.execute(
+            """SELECT c.id, c.label AS name, c.issuer
+               FROM cards AS c
+               WHERE c.user_id = ? AND c.mode = ? AND (c.registered = 1 OR c.unregistered_at IS NOT NULL)
+               ORDER BY c.id""",
+            (user_id, mode),
+        )
+    else:
+        # Group ledgers also show historical transactions from cards without registration metadata.
+        rows = connection.execute(
+            """SELECT c.id, c.label AS name, c.issuer, c.user_id AS owner_id, u.name AS owner_name
+               FROM group_members AS m
+               JOIN cards AS c ON c.user_id = m.user_id AND c.mode = ?
+               JOIN users AS u ON u.id = c.user_id
+               WHERE m.group_id = ?
+                 AND (c.registered = 1 OR c.unregistered_at IS NOT NULL
+                      OR EXISTS (SELECT 1 FROM transactions AS t WHERE t.card_id = c.id))
+               ORDER BY (m.role = 'owner') DESC, m.id, c.id""",
+            (mode, group_id),
+        )
+    result = []
+    for row in rows:
+        card = dict(row)
+        issuer = ISSUERS.get(card["issuer"])
+        card["issuer_name"] = issuer.name if issuer else card["issuer"]
+        result.append(card)
+    return result
+
+
 def _dashboard(
     db: Database, mode: str, user_id: int, today: date, query: DashboardQuery,
     group_id: int | None = None,
@@ -163,6 +213,7 @@ def _dashboard(
                     (group_id,),
                 )
             ]
+        cards = _scope_cards(connection, mode, user_id, group_id)
         rows = _query_rows(connection, mode, user_id, group_id, query, period, comparison) if period else ()
         start = period[0].isoformat() if period else ""
         needle = query.q.strip().casefold()
@@ -211,6 +262,7 @@ def _dashboard(
             {"major_id": major, "minor_id": minor, "totals": _sorted_totals(by_category[major, minor])}
             for major, minor in categories
         ],
+        "cards": cards,
         "transactions": transactions,
         "total": total,
         "limit": query.limit,
@@ -220,17 +272,17 @@ def _dashboard(
 
 def get_personal_dashboard(
     db: Database, mode: str, user_id: int, today: date, *,
-    month=None, q="", major_id=None, date_filter=None, limit=100, offset=0,
+    month=None, q="", major_id=None, minor_id=None, card_id=None, date_filter=None, limit=100, offset=0,
 ) -> dict:
-    query = _validated_query(month, q, major_id, date_filter, limit, offset)
+    query = _validated_query(month, q, major_id, minor_id, card_id, date_filter, limit, offset)
     return _dashboard(db, mode, user_id, today, query)
 
 
 def get_group_dashboard(
     db: Database, mode: str, user_id: int, group_id: int, today: date, *,
-    month=None, q="", major_id=None, date_filter=None, limit=100, offset=0,
+    month=None, q="", major_id=None, minor_id=None, card_id=None, date_filter=None, limit=100, offset=0,
 ) -> dict:
-    query = _validated_query(month, q, major_id, date_filter, limit, offset)
+    query = _validated_query(month, q, major_id, minor_id, card_id, date_filter, limit, offset)
     return _dashboard(db, mode, user_id, today, query, group_id)
 
 

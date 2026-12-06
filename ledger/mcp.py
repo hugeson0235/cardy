@@ -121,9 +121,9 @@ TOOLS = {
     "transaction_update_category": Tool(CategoryInput, "내 거래의 대분류와 소분류를 직접 수정합니다. 분류를 지우려면 "
                                                        "대분류와 소분류에 null을 사용하세요."),
     "dashboard_personal": Tool(DashboardInput, "내 가계부의 월별 지출 합계, 전월 비교, 카테고리 집계와 거래 목록을 "
-                                               "조회합니다. 가맹점, 대분류, 날짜 검색과 거래 목록 페이지 이동을 지원합니다."),
+                                               "조회합니다. 가맹점, 대분류, 소분류, 카드, 날짜 검색과 거래 목록 페이지 이동을 지원합니다."),
     "dashboard_group": Tool(GroupDashboardInput, "내가 속한 그룹 구성원 전체의 카드 거래와 멤버별 지출을 조회합니다. "
-                                                 "월, 가맹점, 대분류, 날짜로 조회하고 거래 목록을 페이지로 나눌 수 있습니다."),
+                                                 "월, 가맹점, 대분류, 소분류, 카드, 날짜로 조회하고 거래 목록을 페이지로 나눌 수 있습니다."),
     "groups_list": Tool(SessionInput, "내가 속한 그룹 목록과 각 그룹의 내 역할, 구성원 수를 조회합니다."),
     "groups_create": Tool(GroupNameInput, "새 공유 가계부 그룹을 만들고 나를 그룹장으로 등록합니다."),
     "groups_detail": Tool(GroupIdInput, "그룹 정보와 구성원을 조회합니다. 그룹장은 활성 초대 코드와 구성원 이메일도 볼 수 있습니다."),

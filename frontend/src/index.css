@@ -164,17 +164,50 @@
   }
 
   .calendar-day {
-    @apply flex min-h-16 min-w-0 flex-col items-start gap-1 rounded-md border border-line/75 bg-white
-      px-1 py-1.5 text-left hover:border-blue-300 hover:bg-accent-soft
+    @apply flex min-h-16 min-w-0 flex-col items-start gap-1 rounded-md border border-line/75
+      px-1 py-1.5 text-left hover:border-blue-300
       sm:min-h-[78px] sm:px-2.5 sm:py-2;
+    background-color: var(--calendar-spend-fill, white);
+
+    @media (hover: hover) {
+      &:hover {
+        background-color: var(--calendar-spend-fill, var(--color-accent-soft));
+      }
+    }
   }
 
   .calendar-day[aria-pressed="true"] {
-    @apply border-accent bg-accent-soft ring-1 ring-accent;
+    @apply border-accent ring-1 ring-accent;
+    background-color: var(--calendar-spend-fill, var(--color-accent-soft));
   }
 
   .calendar-day:disabled {
     @apply bg-surface/65 text-slate-400;
+  }
+
+  .calendar-spend-swatch {
+    @apply size-2.5 rounded-[3px] border border-black/10;
+    background-color: var(--calendar-spend-fill);
+  }
+
+  [data-spend-level="1"] {
+    --calendar-spend-fill: #f2f6ff;
+  }
+
+  [data-spend-level="2"] {
+    --calendar-spend-fill: #e5edff;
+  }
+
+  [data-spend-level="3"] {
+    --calendar-spend-fill: #d5e2fd;
+  }
+
+  [data-spend-level="4"] {
+    --calendar-spend-fill: #bed1f6;
+  }
+
+  [data-spend-level="negative"] {
+    --calendar-spend-fill: #edf8f3;
   }
 
   .auth-layout {

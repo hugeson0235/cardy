@@ -89,15 +89,20 @@ def _token_hash(token: str) -> bytes:
     return hashlib.sha256(token.encode("ascii")).digest()
 
 
-def _new_session(connection: sqlite3.Connection, user_id: int) -> str:
+def _new_session(connection: sqlite3.Connection, user_id: int, max_age: int = SESSION_MAX_AGE) -> str:
     now = int(time.time())
     token = secrets.token_urlsafe(32)
     connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
     connection.execute(
         "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
-        (_token_hash(token), user_id, now + SESSION_MAX_AGE),
+        (_token_hash(token), user_id, now + max_age),
     )
     return token
+
+
+def create_session_token(db: Database, user_id: int, max_age: int = SESSION_MAX_AGE) -> str:
+    with db.write() as connection:
+        return _new_session(connection, user_id, max_age=max_age)
 
 
 def register_user(db: Database, email: str, password: str, name: str = "") -> tuple[dict, str]:
@@ -228,7 +233,11 @@ def login(data: Credentials, request: Request, response: Response) -> dict:
 
 @router.post("/logout")
 def logout(request: Request, response: Response) -> dict:
-    logout_session(request.app.state.db, request.cookies.get(SESSION_COOKIE))
+    token = request.cookies.get(SESSION_COOKIE)
+    user = get_user_by_token(request.app.state.db, token)
+    if user is not None and hasattr(request.app.state, "chat_store"):
+        request.app.state.chat_store.close_for_user(request.app.state.db, user["id"])
+    logout_session(request.app.state.db, token)
     response.delete_cookie(SESSION_COOKIE, **_cookie_options(request))
     return {"ok": True}
 

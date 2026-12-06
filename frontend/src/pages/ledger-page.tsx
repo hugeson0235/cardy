@@ -14,7 +14,7 @@ import { PageError } from "@/components/page-error"
 import { LedgerSkeleton } from "@/components/ledger/ledger-states"
 import { dailySeries, emptyFilters, isGroup, loadCategories, type Filters } from "@/components/ledger/ledger-data"
 import { useGroups } from "@/hooks/use-groups"
-import { ApiError, getCards, getGroupDashboard, getPersonalDashboard, refreshCards, type DashboardQuery, type DashboardResponse, type UpdateCategoryResponse } from "@/lib/api"
+import { ApiError, dataChangedEvent, getCards, getGroupDashboard, getPersonalDashboard, refreshCards, type DashboardQuery, type DashboardResponse, type UpdateCategoryResponse } from "@/lib/api"
 import { formatMonth, formatRefreshResult, shiftMonth } from "@/lib/format"
 import { Link, setQuery, useRoute } from "@/lib/router"
 
@@ -38,11 +38,13 @@ function useRequest<T>(fetchData: () => Promise<T>, version: number) {
   return { data, setData, error, busy }
 }
 
-export function LedgerPage({ groupId }: { groupId?: number }) {
-  return <Ledger key={groupId ?? "personal"} groupId={groupId} />
+type LedgerProps = { groupId?: number; onCurrentMonth: (month: string) => void }
+
+export function LedgerPage(props: LedgerProps) {
+  return <Ledger key={props.groupId ?? "personal"} {...props} />
 }
 
-function Ledger({ groupId }: { groupId?: number }) {
+function Ledger({ groupId, onCurrentMonth }: LedgerProps) {
   const { groups } = useGroups()
   const rawMonth = useRoute().query.get("month")
   const month = rawMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : undefined
@@ -70,7 +72,11 @@ function Ledger({ groupId }: { groupId?: number }) {
     const timer = setTimeout(() => change({ q: search }), 300)
     return () => clearTimeout(timer)
   }, [search, filters.q, change])
-  const reload = () => setVersion(old => old + 1)
+  const reload = useCallback(() => setVersion(old => old + 1), [])
+  useEffect(() => {
+    window.addEventListener(dataChangedEvent, reload)
+    return () => window.removeEventListener(dataChangedEvent, reload)
+  }, [reload])
   const request = useCallback((query: DashboardQuery): Promise<DashboardResponse> =>
     groupId ? getGroupDashboard(groupId, query) : getPersonalDashboard(query), [groupId])
   const fetchOverview = useCallback(() => request({ month, limit: 1 }), [month, request])
@@ -101,6 +107,9 @@ function Ledger({ groupId }: { groupId?: number }) {
   }, [table.data, table.busy, pagination])
   const displayedMonth = month ?? overview?.month
   const currentMonth = overview?.today.slice(0, 7)
+  useEffect(() => {
+    if (currentMonth) onCurrentMonth(currentMonth)
+  }, [currentMonth, onCurrentMonth])
   const groupName = overview && isGroup(overview) ? overview.group.name : groups.find(group => group.id === groupId)?.name
   const title = !groupId ? "내 가계부" : !groupName ? "그룹 가계부" : /가계부$/.test(groupName.trim()) ? groupName : groupName + " 가계부"
   const error = overviewRequest.error ?? table.error ?? categoryRequest.error

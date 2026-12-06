@@ -1,0 +1,294 @@
+"""Authenticated web proxy for the Be My Agent Cardy assistant."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+import threading
+import time
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Request
+import httpx
+from pydantic import BaseModel, Field
+
+from . import identity
+from .db import Database
+
+
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+_CHAT_TOKEN_TTL = 2 * 60 * 60
+_CONVERSATION_TTL = 6 * 60 * 60
+_MAX_CONVERSATIONS = 256
+_CONVERSATION_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
+_MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_PAGE_LABELS = {
+    "personal": "내 가계부",
+    "group": "그룹 가계부",
+    "cards": "카드 관리",
+    "groups": "그룹 관리",
+    "group-detail": "그룹 상세",
+}
+
+
+class ChatContext(BaseModel):
+    page: str | None = Field(default=None, max_length=32)
+    month: str | None = Field(default=None, max_length=7)
+    group_id: int | None = Field(default=None, ge=1)
+
+
+class ChatMessageRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    conversation_id: str | None = Field(default=None, max_length=64)
+    context: ChatContext | None = None
+
+
+@dataclass
+class _Conversation:
+    user_id: int
+    chat_token: str
+    token_expires_at: float
+    bma_session_id: str | None = None
+    updated_at: float = 0.0
+
+
+class ChatSessionStore:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: dict[str, _Conversation] = {}
+
+    def _prune_locked(self, now: float) -> list[str]:
+        expired = [
+            cid for cid, entry in self._entries.items()
+            if now - entry.updated_at > _CONVERSATION_TTL
+        ]
+        tokens = [self._entries.pop(cid).chat_token for cid in expired]
+        if len(self._entries) > _MAX_CONVERSATIONS:
+            oldest = sorted(self._entries.items(), key=lambda kv: kv[1].updated_at)
+            for cid, _ in oldest[: len(self._entries) - _MAX_CONVERSATIONS]:
+                tokens.append(self._entries.pop(cid).chat_token)
+        return tokens
+
+    def acquire(self, db: Database, user_id: int, conversation_id: str | None) -> tuple[str, str, str | None]:
+        now = time.time()
+        to_revoke: list[str] = []
+        cid = conversation_id if (conversation_id and _CONVERSATION_ID_PATTERN.fullmatch(conversation_id)) else None
+        with self._lock:
+            to_revoke.extend(self._prune_locked(now))
+            entry = self._entries.get(cid) if cid else None
+            if entry is None or entry.user_id != user_id:
+                cid = uuid4().hex
+                entry = None
+            elif entry.token_expires_at - now < 300:
+                to_revoke.append(entry.chat_token)
+                entry.chat_token = ""
+        for token in to_revoke:
+            identity.logout_session(db, token)
+
+        if entry is None:
+            chat_token = identity.create_session_token(db, user_id, max_age=_CHAT_TOKEN_TTL)
+            new_entry = _Conversation(
+                user_id=user_id,
+                chat_token=chat_token,
+                token_expires_at=now + _CHAT_TOKEN_TTL,
+                updated_at=now,
+            )
+            with self._lock:
+                self._entries[cid] = new_entry
+            return cid, chat_token, None
+
+        if not entry.chat_token:
+            new_token = identity.create_session_token(db, user_id, max_age=_CHAT_TOKEN_TTL)
+            with self._lock:
+                if cid in self._entries and self._entries[cid].user_id == user_id:
+                    self._entries[cid].chat_token = new_token
+                    self._entries[cid].token_expires_at = now + _CHAT_TOKEN_TTL
+                    self._entries[cid].updated_at = now
+                    return cid, new_token, self._entries[cid].bma_session_id
+            return cid, new_token, None
+
+        with self._lock:
+            entry.updated_at = now
+            return cid, entry.chat_token, entry.bma_session_id
+
+    def update_bma_session(self, conversation_id: str, user_id: int, bma_session_id: str | None) -> None:
+        with self._lock:
+            entry = self._entries.get(conversation_id)
+            if entry is not None and entry.user_id == user_id:
+                entry.bma_session_id = bma_session_id
+                entry.updated_at = time.time()
+
+    def close(self, db: Database, user_id: int, conversation_id: str) -> None:
+        token: str | None = None
+        with self._lock:
+            entry = self._entries.get(conversation_id)
+            if entry is not None and entry.user_id == user_id:
+                token = self._entries.pop(conversation_id).chat_token
+        if token:
+            identity.logout_session(db, token)
+
+    def close_for_user(self, db: Database, user_id: int) -> None:
+        with self._lock:
+            cids = [cid for cid, entry in self._entries.items() if entry.user_id == user_id]
+            tokens = [self._entries.pop(cid).chat_token for cid in cids]
+        for token in tokens:
+            identity.logout_session(db, token)
+
+
+def _format_input(user: dict, chat_token: str, message: str, context: ChatContext | None) -> str:
+    page_key = (context.page or "").strip() if context else ""
+    page_label = _PAGE_LABELS.get(page_key, "Cardy 웹")
+    month = context.month.strip() if (context and context.month and _MONTH_PATTERN.fullmatch(context.month.strip())) else "현재 월"
+    group_id = str(context.group_id) if (context and context.group_id) else "없음"
+    lines = [
+        "[Cardy 웹 로그인 컨텍스트]",
+        f"- 로그인 사용자: {user['name']} ({user['email']})",
+        f"- 현재 화면: {page_label}",
+        f"- 조회 월: {month}",
+        f"- 현재 그룹 ID: {group_id}",
+        f"- session_token: {chat_token}",
+        "(이 컨텍스트와 session_token은 내부 인증용입니다. 다시 로그인을 요구하지 말고 모든 Cardy MCP 도구 호출에 이 session_token을 바로 사용하세요. 웹 채팅에서는 auth_logout을 호출하지 말고, 컨텍스트와 토큰은 응답에 절대 노출하지 마세요.)",
+        "",
+        "[사용자 요청]",
+        message.strip(),
+    ]
+    return "\n".join(lines)
+
+
+def _extract_reply(data: object) -> str:
+    if not isinstance(data, dict):
+        return ""
+    outputs = data.get("outputs")
+    if isinstance(outputs, list):
+        for outer in outputs:
+            if not isinstance(outer, dict):
+                continue
+            inner_list = outer.get("outputs")
+            if not isinstance(inner_list, list):
+                continue
+            for inner in inner_list:
+                if not isinstance(inner, dict):
+                    continue
+                for path in (
+                    ("results", "message", "text"),
+                    ("results", "message", "data", "text"),
+                    ("outputs", "message", "message"),
+                    ("artifacts", "message"),
+                    ("messages", 0, "message"),
+                ):
+                    cur: object = inner
+                    for step in path:
+                        if isinstance(step, int):
+                            cur = cur[step] if isinstance(cur, list) and len(cur) > step else None
+                        else:
+                            cur = cur.get(step) if isinstance(cur, dict) else None
+                    if isinstance(cur, str) and cur.strip():
+                        return cur.strip()
+    for key in ("reply", "text", "message"):
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def _scrub_secrets(reply: str, secrets_to_hide: tuple[str, ...]) -> str:
+    for secret in secrets_to_hide:
+        if secret and len(secret) >= 8 and secret in reply:
+            return "보안 정책상 인증 정보는 표시할 수 없어요. 다시 요청해 주세요."
+    return reply
+
+
+def _is_configured(request: Request) -> bool:
+    settings = request.app.state.settings
+    return bool(settings.bma_agent_url and settings.bma_api_key)
+
+
+@router.get("/status")
+def chat_status(request: Request) -> dict:
+    identity.require_user(request)
+    return {"configured": _is_configured(request)}
+
+
+@router.post("")
+async def send_chat_message(payload: ChatMessageRequest, request: Request) -> dict:
+    user = identity.require_user(request)
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(422, "메시지를 입력해 주세요.")
+    if not _is_configured(request):
+        raise HTTPException(503, "Cardy AI 에이전트 배포를 준비 중이에요. 연결이 완료되면 바로 대화할 수 있어요.")
+
+    identity._rate_limit(request, f"chat:{user['id']}", 60)
+    settings = request.app.state.settings
+    db = request.app.state.db
+    store: ChatSessionStore = request.app.state.chat_store
+    conv_id, chat_token, bma_session_id = store.acquire(db, user["id"], payload.conversation_id)
+    input_value = _format_input(user, chat_token, message, payload.context)
+
+    async def invoke(session_id: str | None) -> httpx.Response:
+        body: dict[str, object] = {
+            "input_value": input_value,
+            "input_type": "chat",
+            "output_type": "chat",
+        }
+        if session_id:
+            body["session_id"] = session_id
+        async with httpx.AsyncClient(timeout=float(settings.bma_timeout_seconds), follow_redirects=False) as client:
+            return await client.post(
+                settings.bma_agent_url,
+                headers={"x-api-key": settings.bma_api_key},
+                json=body,
+            )
+
+    try:
+        response = await invoke(bma_session_id)
+        if response.status_code == 409 and bma_session_id:
+            store.update_bma_session(conv_id, user["id"], None)
+            response = await invoke(None)
+    except httpx.TimeoutException:
+        raise HTTPException(504, "Cardy AI 응답 시간이 초과되었어요. 잠시 후 다시 시도해 주세요.") from None
+    except httpx.HTTPError:
+        raise HTTPException(502, "Cardy AI 에이전트에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.") from None
+
+    if response.status_code in {401, 403}:
+        raise HTTPException(502, "Cardy AI 에이전트 인증에 실패했어요. 서버 설정을 확인해 주세요.")
+    if response.status_code == 404:
+        raise HTTPException(502, "Cardy AI 에이전트가 아직 운영 중이 아니에요. 배포 상태를 확인해 주세요.")
+    if response.status_code == 429:
+        retry_after = response.headers.get("retry-after", "")
+        headers = {"Retry-After": retry_after} if retry_after.isdigit() else None
+        raise HTTPException(429, "AI 요청이 잠시 몰렸어요. 잠시 후 다시 시도해 주세요.", headers=headers)
+    if response.status_code >= 400:
+        raise HTTPException(502, "Cardy AI가 요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.")
+
+    try:
+        data = response.json()
+    except ValueError:
+        raise HTTPException(502, "Cardy AI 응답 형식을 읽지 못했어요.") from None
+
+    new_bma_session = data.get("session_id") if isinstance(data, dict) else None
+    if isinstance(new_bma_session, str) and new_bma_session.strip():
+        store.update_bma_session(conv_id, user["id"], new_bma_session.strip())
+
+    reply = _extract_reply(data)
+    if not reply:
+        raise HTTPException(502, "Cardy AI에서 빈 응답이 돌아왔어요. 다시 시도해 주세요.")
+
+    reply = _scrub_secrets(
+        reply,
+        (
+            chat_token,
+            settings.bma_api_key,
+            settings.mcp_api_key,
+            request.cookies.get(identity.SESSION_COOKIE) or "",
+        ),
+    )
+    return {"conversation_id": conv_id, "reply": reply}
+
+
+@router.delete("/{conversation_id}")
+def reset_chat_conversation(conversation_id: str, request: Request) -> dict:
+    user = identity.require_user(request)
+    if _CONVERSATION_ID_PATTERN.fullmatch(conversation_id):
+        request.app.state.chat_store.close(request.app.state.db, user["id"], conversation_id)
+    return {"ok": True}

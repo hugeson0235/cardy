@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { AlertCircle, MoreVertical } from "lucide-react"
-import { ApiError } from "@/lib/api"
+import { ApiError, dataChangedEvent } from "@/lib/api"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
@@ -35,7 +35,11 @@ export function useResource<T>(load: () => Promise<T>) {
   }, [load])
   useEffect(() => {
     void reload()
-    return () => { version.current++ }
+    window.addEventListener(dataChangedEvent, reload)
+    return () => {
+      version.current++
+      window.removeEventListener(dataChangedEvent, reload)
+    }
   }, [reload])
   return { data, error, reload }
 }

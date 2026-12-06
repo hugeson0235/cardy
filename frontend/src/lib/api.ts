@@ -142,6 +142,31 @@ export class ApiError extends Error {
 }
 
 export const sessionExpiredEvent = "cardy:session-expired"
+export const dataChangedEvent = "cardy:data-changed"
+
+export interface ChatContext {
+  page: "personal" | "group" | "cards" | "groups" | "group-detail"
+  month?: string
+  group_id?: number
+}
+
+export interface ChatRequest {
+  message: string
+  conversation_id?: string | null
+  context?: ChatContext
+}
+
+export function getChatStatus() {
+  return request<{ configured: boolean }>("chat/status")
+}
+
+export function sendChatMessage(body: ChatRequest) {
+  return request<{ conversation_id: string; reply: string }>("chat", "POST", body)
+}
+
+export function resetChatConversation(id: string) {
+  return request<OkResponse>("chat/" + encodeURIComponent(id), "DELETE")
+}
 
 async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
   const response = await fetch(new URL("api/" + path, document.baseURI), {

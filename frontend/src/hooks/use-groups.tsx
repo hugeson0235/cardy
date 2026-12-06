@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
-import { ApiError, listGroups, type GroupSummary } from "@/lib/api"
+import { ApiError, dataChangedEvent, listGroups, type GroupSummary } from "@/lib/api"
 
 interface GroupsContextValue {
   groups: GroupSummary[]
@@ -27,11 +27,16 @@ export function GroupsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    void refresh().catch((err) => {
+    const reload = () => refresh().catch((err) => {
       if (err instanceof ApiError && err.status === 401) return
       toast.error(err instanceof ApiError ? err.detail : "그룹 목록을 불러오지 못했어요.")
     })
-    return () => { version.current++ }
+    void reload()
+    window.addEventListener(dataChangedEvent, reload)
+    return () => {
+      version.current++
+      window.removeEventListener(dataChangedEvent, reload)
+    }
   }, [refresh])
 
   return <GroupsContext.Provider value={{ groups, loading, refresh }}>{children}</GroupsContext.Provider>

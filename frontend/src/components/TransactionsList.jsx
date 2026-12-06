@@ -36,7 +36,7 @@ function Categories({ transaction, categories, editable, busy, onChange }) {
 }
 
 export default function TransactionsList({
-  month, groupId, categories, date, onClearDate, onEdit, revision, compact = false,
+  month, groupId, categories, date, onClearDate, onEdit, revision,
 }) {
   const [queryInput, setQueryInput] = useState("")
   const [query, setQuery] = useState("")
@@ -51,7 +51,7 @@ export default function TransactionsList({
   const queryKey = JSON.stringify([month, groupId, date, query, major, offset, attempt])
   const data = result?.key === queryKey ? result.data : null
   const loadError = error?.key === queryKey ? error.message : ""
-  const pageSize = compact ? 10 : 100
+  const pageSize = 100
 
   useEffect(() => {
     const controller = new AbortController()
@@ -96,39 +96,37 @@ export default function TransactionsList({
   }
 
   return (
-    <div className={compact ? "mt-4 border-t border-line pt-4" : "panel"}>
+    <div className="panel">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="section-title">{compact ? `${dayLabel(date)} 거래` : "거래내역"}</h2>
+        <h2 className="section-title">{date ? `${dayLabel(date)} 거래내역` : "거래내역"}</h2>
         {date && (
           <button type="button" className="button" onClick={() => { setOffset(0); onClearDate() }}>
-            {compact ? "선택 해제" : `${dayLabel(date)} 필터 해제`} <X size={14} />
+            {dayLabel(date)} 해제 <X size={14} />
           </button>
         )}
       </div>
 
-      {!compact && (
-        <form className="mt-4 flex flex-wrap gap-2" role="search" aria-label="거래 내역 검색" onSubmit={(event) => {
-          event.preventDefault()
-          setQuery(queryInput.trim())
-          setOffset(0)
-        }}>
-          <div className="relative min-w-36 flex-1">
-            <Search size={16} className="pointer-events-none absolute left-3 top-3 text-muted" />
-            <input className="input pl-9" type="search" aria-label="가맹점 검색" placeholder="가맹점 검색"
-              maxLength={150} value={queryInput} onChange={(event) => {
-                setQueryInput(event.target.value)
-                if (!event.target.value) { setQuery(""); setOffset(0) }
-              }} />
-          </div>
-          <button type="submit" className="button">검색</button>
-          <select className="input w-auto max-w-full" aria-label="대분류 필터" value={major}
-            onChange={(event) => { setMajor(event.target.value); setOffset(0) }}>
-            <option value="">모든 대분류</option>
-            <option value="unclassified">미분류</option>
-            {categories.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
-          </select>
-        </form>
-      )}
+      <form className="mt-4 flex flex-wrap gap-2" role="search" aria-label="거래 내역 검색" onSubmit={(event) => {
+        event.preventDefault()
+        setQuery(queryInput.trim())
+        setOffset(0)
+      }}>
+        <div className="relative min-w-36 flex-1">
+          <Search size={16} className="pointer-events-none absolute left-3 top-3 text-muted" />
+          <input className="input pl-9" type="search" aria-label="가맹점 검색" placeholder="가맹점 검색"
+            maxLength={150} value={queryInput} onChange={(event) => {
+              setQueryInput(event.target.value)
+              if (!event.target.value) { setQuery(""); setOffset(0) }
+            }} />
+        </div>
+        <button type="submit" className="button">검색</button>
+        <select className="input w-auto max-w-full" aria-label="대분류 필터" value={major}
+          onChange={(event) => { setMajor(event.target.value); setOffset(0) }}>
+          <option value="">모든 대분류</option>
+          <option value="unclassified">미분류</option>
+          {categories.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
+        </select>
+      </form>
 
       {editError && <p className="notice-error mt-4" role="alert">{editError}</p>}
       {loadError && (

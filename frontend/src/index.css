@@ -27,7 +27,7 @@
 
 @layer components {
   .workspace {
-    @apply min-h-dvh md:pl-60;
+    @apply flex h-dvh flex-col md:pl-60;
   }
 
   .sidebar {
@@ -45,7 +45,7 @@
   }
 
   .workspace-header {
-    @apply flex h-16 items-center gap-3 border-b border-line px-4 sm:px-7 lg:px-10;
+    @apply flex h-16 shrink-0 items-center gap-3 border-b border-line bg-white px-4 sm:px-7 lg:px-10;
   }
 
   .skip-link {
@@ -55,6 +55,21 @@
 
   .page {
     @apply mx-auto max-w-[1460px] px-4 pb-12 pt-7 sm:px-7 sm:pt-9 lg:px-10;
+  }
+
+  .ledger-snap {
+    @apply min-h-0 flex-1 overflow-y-auto scroll-smooth motion-reduce:scroll-auto;
+    scroll-snap-type: y mandatory;
+  }
+
+  .snap-section {
+    @apply flex min-h-full flex-col;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+
+  .snap-section-dashboard {
+    scroll-snap-align: start end;
   }
 
   .page-title {
@@ -142,19 +157,6 @@
 
   .notice-success {
     @apply border-emerald-100 bg-emerald-50 text-emerald-800;
-  }
-
-  .tabs {
-    @apply mb-5 flex gap-6 border-b border-line;
-  }
-
-  .tab {
-    @apply -mb-px flex items-center gap-1.5 border-b-2 border-transparent px-0.5 py-3 text-sm font-semibold
-      text-muted hover:text-ink;
-  }
-
-  .tab[aria-pressed="true"] {
-    @apply border-accent text-accent;
   }
 
   .metric {

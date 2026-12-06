@@ -35,7 +35,7 @@ function Workspace({ user, onSignOut }) {
     function onHashChange() {
       setPage(currentPage())
       setDrawer(false)
-      window.scrollTo(0, 0)
+      document.getElementById("main-content")?.scrollTo(0, 0)
     }
     window.addEventListener("hashchange", onHashChange)
     return () => window.removeEventListener("hashchange", onHashChange)
@@ -139,7 +139,7 @@ function Workspace({ user, onSignOut }) {
         </div>
       </aside>
 
-      <div className="min-w-0">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="workspace-header">
           <button className="icon-button md:hidden" type="button" aria-label="메뉴 열기"
             aria-expanded={drawer} aria-controls="workspace-sidebar" onClick={() => setDrawer(true)}>
@@ -151,15 +151,20 @@ function Workspace({ user, onSignOut }) {
             <span className="font-medium text-ink">{title}</span>
           </div>
         </header>
-        <main className="page" id="main-content" tabIndex={-1}>
-          {(section === "ledger" || section === "group") && (
+        {section === "ledger" || section === "group" ? (
+          <main className="ledger-snap" id="main-content" tabIndex={-1}>
             <LedgerPage key={page} groupId={id} groupName={group?.name} onAccessLost={reloadGroups} />
-          )}
-          {section === "cards" && <CardsPage />}
-          {section === "groups" && (
-            <GroupsPage groupId={id} groups={groups} userId={user.id} onGroupsChange={reloadGroups} />
-          )}
-        </main>
+          </main>
+        ) : (
+          <main className="min-h-0 flex-1 overflow-y-auto" id="main-content" tabIndex={-1}>
+            <div className="page">
+              {section === "cards" && <CardsPage />}
+              {section === "groups" && (
+                <GroupsPage groupId={id} groups={groups} userId={user.id} onGroupsChange={reloadGroups} />
+              )}
+            </div>
+          </main>
+        )}
       </div>
     </div>
   )

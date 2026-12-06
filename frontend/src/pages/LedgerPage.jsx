@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import {
-  ArrowDownRight, ArrowUpRight, ChartNoAxesCombined, ChevronLeft, ChevronRight,
+  ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChartNoAxesCombined, ChevronLeft, ChevronRight,
   CreditCard, ReceiptText, RefreshCw, Users, Wallet,
 } from "lucide-react"
 import { getCards, getCategories, getGroupDashboard, getPersonalDashboard, refreshCards } from "../api.js"
@@ -99,7 +99,6 @@ function MemberTotals({ members }) {
 
 export default function LedgerPage({ groupId, groupName, onAccessLost }) {
   const [month, setMonth] = useState(() => todayInSeoul().slice(0, 7))
-  const [tab, setTab] = useState("dashboard")
   const [date, setDate] = useState("")
   const [categories, setCategories] = useState([])
   const [catalogError, setCatalogError] = useState("")
@@ -111,6 +110,8 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
   const [refreshing, setRefreshing] = useState(false)
   const [refreshNotice, setRefreshNotice] = useState("")
   const [refreshError, setRefreshError] = useState("")
+  const dashboardRef = useRef(null)
+  const transactionsRef = useRef(null)
 
   const data = overview?.month === month ? overview : null
   const error = loadError?.month === month ? loadError.message : ""
@@ -180,85 +181,116 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
     }
   }
 
+  function jumpTo(ref) {
+    ref.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }
+
+  function selectCalendarDate(nextDate) {
+    setDate(nextDate)
+    if (nextDate) jumpTo(transactionsRef)
+  }
+
   const title = groupId ? overview?.group?.name ?? groupName ?? "그룹 가계부" : "내 가계부"
   const currency = data ? primaryCurrency(data.totals, data.previous_totals) : "KRW"
   const today = data?.today ?? todayInSeoul()
   const needsCards = data?.total === 0 && cardOverview && !cardOverview.cards.some(({ registered }) => registered)
-  const transactionsProps = { month, groupId, categories, date, onClearDate: () => setDate(""), onEdit: reload, revision }
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="page-title">{title}</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          <MonthStepper month={month} currentMonth={today.slice(0, 7)} onChange={(next) => {
-            setMonth(next)
-            setDate("")
-          }} />
-          {groupId ? (
-            <a className="button" href={`#groups/${groupId}`}><Users size={15} /> 멤버·초대 관리</a>
-          ) : (
-            <button type="button" className="button" onClick={refresh} disabled={refreshing}>
-              <RefreshCw size={15} className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
-              {refreshing ? "갱신 중…" : "거래 갱신"}
-            </button>
+      <section ref={dashboardRef} className="snap-section snap-section-dashboard" aria-label="대시보드">
+        <div className="page flex w-full flex-1 flex-col">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+            <h1 className="page-title">{title}</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <MonthStepper month={month} currentMonth={today.slice(0, 7)} onChange={(next) => {
+                setMonth(next)
+                setDate("")
+              }} />
+              {groupId ? (
+                <a className="button" href={`#groups/${groupId}`}><Users size={15} /> 멤버·초대 관리</a>
+              ) : (
+                <button type="button" className="button" onClick={refresh} disabled={refreshing}>
+                  <RefreshCw size={15} className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
+                  {refreshing ? "갱신 중…" : "거래 갱신"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {catalogError && (
+            <div className="notice-error mb-4 flex flex-wrap items-center justify-between gap-2" role="alert">
+              <span>대분류를 불러오지 못했어요. {catalogError}</span>
+              <button className="button" type="button" onClick={() => setCatalogAttempt((value) => value + 1)}>다시 불러오기</button>
+            </div>
           )}
-        </div>
-      </div>
+          {refreshError && <p className="notice-error mb-4 whitespace-pre-line" role="alert">{refreshError}</p>}
+          {refreshNotice && <p className="notice-success mb-4" role="status">{refreshNotice}</p>}
 
-      <nav className="tabs" aria-label="가계부 보기">
-        <button type="button" className="tab" aria-pressed={tab === "dashboard"} onClick={() => setTab("dashboard")}>
-          <ChartNoAxesCombined size={16} /> 대시보드
-        </button>
-        <button type="button" className="tab" aria-pressed={tab === "transactions"} onClick={() => setTab("transactions")}>
-          <ReceiptText size={16} /> 거래내역
-        </button>
-      </nav>
+          <div className="flex-1 space-y-4">
+            {error && (
+              <div className="panel">
+                <p className="notice-error" role="alert">{error}</p>
+                <button type="button" className="button mt-3" onClick={() => { setLoadError(null); reload() }}>
+                  다시 불러오기
+                </button>
+              </div>
+            )}
+            {!data && !error && <p className="panel text-sm text-muted" role="status">가계부를 불러오고 있어요.</p>}
+            {data && (
+              <>
+                {needsCards && (
+                  <section className="panel flex flex-wrap items-center justify-between gap-3 border-blue-100 bg-accent-soft">
+                    <h2 className="section-title">등록된 카드가 없어요</h2>
+                    <a href="#cards" className="button button-primary"><CreditCard size={16} /> 카드 연결하러 가기</a>
+                  </section>
+                )}
+                <Metrics data={data} currency={currency} />
+                {data.members && <MemberTotals members={data.members} />}
+                <Suspense fallback={<p className="panel text-sm text-muted" role="status">차트를 불러오고 있어요.</p>}>
+                  <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+                    <SpendingLineChart dashboard={data} currency={currency} />
+                    <CategoryPieChart totals={data.categories} categories={categories} currency={currency} />
+                  </div>
+                </Suspense>
+                <SpendingCalendar month={month} days={data.daily} today={today} currency={currency}
+                  selected={date} onSelect={selectCalendarDate} />
+              </>
+            )}
+          </div>
 
-      {catalogError && (
-        <div className="notice-error mb-4 flex flex-wrap items-center justify-between gap-2" role="alert">
-          <span>대분류를 불러오지 못했어요. {catalogError}</span>
-          <button className="button" type="button" onClick={() => setCatalogAttempt((value) => value + 1)}>다시 불러오기</button>
-        </div>
-      )}
-      {refreshError && <p className="notice-error mb-4 whitespace-pre-line" role="alert">{refreshError}</p>}
-      {refreshNotice && <p className="notice-success mb-4" role="status">{refreshNotice}</p>}
-
-      {tab === "transactions" ? (
-        <TransactionsList key={month} {...transactionsProps} />
-      ) : (
-        <div className="space-y-4">
-          {error && (
-            <div className="panel">
-              <p className="notice-error" role="alert">{error}</p>
-              <button type="button" className="button mt-3" onClick={() => { setLoadError(null); reload() }}>
-                다시 불러오기
+          {!error && (
+            <div className="mt-6 flex justify-center pt-2">
+              <button type="button" className="button rounded-full px-4 text-xs text-muted hover:text-ink"
+                onClick={() => jumpTo(transactionsRef)}>
+                거래내역 <ArrowDown size={14} />
               </button>
             </div>
           )}
-          {!data && !error && <p className="panel text-sm text-muted" role="status">가계부를 불러오고 있어요.</p>}
-          {data && (
-            <>
-              {needsCards && (
-                <section className="panel flex flex-wrap items-center justify-between gap-3 border-blue-100 bg-accent-soft">
-                  <h2 className="section-title">등록된 카드가 없어요</h2>
-                  <a href="#cards" className="button button-primary"><CreditCard size={16} /> 카드 연결하러 가기</a>
-                </section>
-              )}
-              <Metrics data={data} currency={currency} />
-              {data.members && <MemberTotals members={data.members} />}
-              <Suspense fallback={<p className="panel text-sm text-muted" role="status">차트를 불러오고 있어요.</p>}>
-                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
-                  <SpendingLineChart dashboard={data} currency={currency} />
-                  <CategoryPieChart totals={data.categories} categories={categories} currency={currency} />
-                </div>
-              </Suspense>
-              <SpendingCalendar month={month} days={data.daily} today={today} currency={currency} selected={date} onSelect={setDate}>
-                {date && <TransactionsList key={date} {...transactionsProps} compact />}
-              </SpendingCalendar>
-            </>
-          )}
         </div>
+      </section>
+
+      {!error && (
+        <section ref={transactionsRef} className="snap-section border-t border-line bg-surface/60" aria-label="거래내역">
+          <div className="page w-full flex-1">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <span className="text-xs font-bold tracking-wide text-muted">{monthLabel(month)}</span>
+              <button type="button" className="button rounded-full px-4 text-xs text-muted hover:text-ink"
+                onClick={() => jumpTo(dashboardRef)}>
+                대시보드 <ArrowUp size={14} />
+              </button>
+            </div>
+            <TransactionsList
+              key={`${month}:${date}`}
+              month={month}
+              groupId={groupId}
+              categories={categories}
+              date={date}
+              onClearDate={() => setDate("")}
+              onEdit={reload}
+              revision={revision}
+            />
+          </div>
+        </section>
       )}
     </>
   )

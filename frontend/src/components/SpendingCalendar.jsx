@@ -3,7 +3,7 @@ import { compactMoney, dayLabel, dayNumber, money, number } from "../format.js"
 
 const weekdays = ["일", "월", "화", "수", "목", "금", "토"]
 
-export default function SpendingCalendar({ month, days, today, currency, selected, onSelect, children }) {
+export default function SpendingCalendar({ month, days, today, currency, selected, onSelect }) {
   const start = new Date(`${month}-01T00:00:00Z`).getUTCDay()
 
   return (
@@ -41,7 +41,6 @@ export default function SpendingCalendar({ month, days, today, currency, selecte
           )
         })}
       </div>
-      {children}
     </section>
   )
 }

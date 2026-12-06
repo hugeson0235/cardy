@@ -59,7 +59,7 @@ export function DailyCalendar({ overview, selected, onSelect }: {
       <div className="flex">
         {(["amount", "count"] as const).map(key => (
           <button type="button" key={key} aria-pressed={metric === key} data-active={metric === key} onClick={() => setMetric(key)}
-            className="flex min-w-0 flex-1 flex-col justify-center gap-1 border-t px-6 py-4 text-left even:border-l data-[active=true]:bg-muted/50 @[630px]/card:border-t-0 @[630px]/card:border-l">
+            className="flex flex-1 flex-col justify-center gap-1 border-t px-6 py-4 text-left even:border-l data-[active=true]:bg-muted/50 @[630px]/card:border-t-0 @[630px]/card:border-l">
             <span className="text-xs text-muted-foreground">{labels[key]}</span>
             <span className="text-lg leading-none font-bold tabular-nums @[420px]/card:text-2xl">{key === "amount" ? amountOf(overview.totals) : number(countOf(overview.totals)) + "건"}</span>
           </button>

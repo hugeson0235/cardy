@@ -1,240 +1,106 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
-@theme {
-  --font-sans: "Noto Sans KR Variable", system-ui, sans-serif;
-  --color-ink: #151b2a;
-  --color-muted: #606a7a;
-  --color-line: #e5e7eb;
-  --color-surface: #f7f7f8;
-  --color-accent: #2563eb;
-  --color-accent-soft: #eff6ff;
-  --color-danger: #b42318;
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Noto Sans KR Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  color-scheme: light;
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
 }
 
 @layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
   body {
-    @apply bg-white font-sans text-ink antialiased tabular-nums;
-  }
-
-  button:not(:disabled), summary, select:not(:disabled) {
-    cursor: pointer;
-  }
-
-  :focus-visible {
-    @apply outline-2 outline-offset-2 outline-accent;
-  }
-}
-
-@layer components {
-  .workspace {
-    @apply flex h-dvh flex-col md:pl-60;
-  }
-
-  .sidebar {
-    @apply invisible fixed inset-y-0 left-0 z-40 flex w-60 -translate-x-full flex-col border-r border-line
-      bg-surface p-4 transition-[transform,visibility] duration-200 motion-reduce:transition-none
-      md:visible md:translate-x-0;
-  }
-
-  .sidebar[data-open="true"] {
-    @apply visible translate-x-0;
-  }
-
-  .drawer-backdrop {
-    @apply fixed inset-0 z-30 bg-slate-900/30 md:hidden;
-  }
-
-  .skip-link {
-    @apply fixed left-3 top-3 z-50 -translate-y-24 rounded-lg bg-white px-4 py-3 text-sm font-bold shadow-md
-      focus:translate-y-0;
-  }
-
-  .page {
-    @apply mx-auto max-w-[1460px] px-4 pb-12 pt-7 sm:px-7 sm:pt-9 lg:px-10;
-  }
-
-  .ledger-snap {
-    @apply min-h-0 flex-1 overflow-y-auto scroll-smooth motion-reduce:scroll-auto;
-    scroll-snap-type: y mandatory;
-  }
-
-  .snap-section {
-    @apply flex min-h-full flex-col;
-    scroll-snap-align: start;
-    scroll-snap-stop: always;
-  }
-
-  .snap-section-dashboard {
-    scroll-snap-align: start end;
-  }
-
-  .page-title {
-    @apply break-words text-[28px] leading-tight font-extrabold tracking-tight md:text-[34px];
-  }
-
-  .brand {
-    @apply inline-flex items-center gap-2.5 text-[21px] leading-none font-extrabold tracking-tight;
-  }
-
-  .brand-icon {
-    @apply inline-grid size-8 shrink-0 place-items-center rounded-[9px] bg-accent text-white;
-  }
-
-  .nav-link {
-    @apply flex min-w-0 items-center gap-2.5 rounded-lg px-3 py-2.5 text-[13px] font-semibold text-muted
-      hover:bg-slate-200/55 hover:text-ink;
-  }
-
-  .nav-link[aria-current="page"] {
-    @apply bg-blue-100/70 text-blue-800;
-  }
-
-  .avatar {
-    @apply grid size-9 shrink-0 place-items-center rounded-full bg-slate-200/80 text-sm font-bold text-slate-700;
-  }
-
-  .panel {
-    @apply min-w-0 rounded-[14px] border border-line bg-white p-4 sm:p-5;
-  }
-
-  .section-title {
-    @apply text-[15px] font-bold tracking-tight sm:text-base;
-  }
-
-  .section-note {
-    @apply mt-1.5 text-xs leading-relaxed text-muted;
-  }
-
-  .button, .icon-button {
-    @apply inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold
-      transition-colors disabled:cursor-not-allowed disabled:opacity-55;
-  }
-
-  .button {
-    @apply min-h-9 border border-line bg-white px-3.5 py-2 hover:bg-slate-50;
-  }
-
-  .button-primary {
-    @apply border-accent bg-accent text-white hover:border-blue-700 hover:bg-blue-700;
-  }
-
-  .button-danger {
-    @apply text-danger hover:bg-red-50;
-  }
-
-  .icon-button {
-    @apply size-9 text-muted hover:bg-slate-200/65 hover:text-ink;
-  }
-
-  .input {
-    @apply min-h-10 w-full min-w-0 rounded-lg border border-line bg-white px-3 py-2 text-sm font-normal text-ink
-      placeholder:text-slate-500 disabled:bg-surface focus:border-accent focus:outline-1 focus:outline-offset-0;
-  }
-
-  .field {
-    @apply block min-w-0 text-sm font-semibold;
-  }
-
-  .field .input {
-    @apply mt-1.5;
-  }
-
-  .tag {
-    @apply inline-flex w-fit items-center rounded-md bg-surface px-1.5 py-0.5 text-[11px] leading-5 font-semibold text-muted;
-  }
-
-  .notice-error, .notice-success {
-    @apply rounded-lg border px-3 py-2.5 text-sm leading-relaxed break-words;
-  }
-
-  .notice-error {
-    @apply border-red-100 bg-red-50 text-danger;
-  }
-
-  .notice-success {
-    @apply border-emerald-100 bg-emerald-50 text-emerald-800;
-  }
-
-  .calendar-day {
-    @apply flex min-h-16 min-w-0 flex-col items-start gap-1 rounded-md border border-line/75
-      px-1 py-1.5 text-left hover:border-blue-300
-      sm:min-h-[78px] sm:px-2.5 sm:py-2;
-    background-color: var(--calendar-spend-fill, white);
-
-    @media (hover: hover) {
-      &:hover {
-        background-color: var(--calendar-spend-fill, var(--color-accent-soft));
-      }
-    }
-  }
-
-  .calendar-day[aria-pressed="true"] {
-    @apply border-accent ring-1 ring-accent;
-    background-color: var(--calendar-spend-fill, var(--color-accent-soft));
-  }
-
-  .calendar-day:disabled {
-    @apply bg-surface/65 text-slate-400;
-  }
-
-  .calendar-spend-swatch {
-    @apply size-2.5 rounded-[3px] border border-black/10;
-    background-color: var(--calendar-spend-fill);
-  }
-
-  [data-spend-level="1"] {
-    --calendar-spend-fill: #f2f6ff;
-  }
-
-  [data-spend-level="2"] {
-    --calendar-spend-fill: #e5edff;
-  }
-
-  [data-spend-level="3"] {
-    --calendar-spend-fill: #d5e2fd;
-  }
-
-  [data-spend-level="4"] {
-    --calendar-spend-fill: #bed1f6;
-  }
-
-  [data-spend-level="negative"] {
-    --calendar-spend-fill: #edf8f3;
-  }
-
-  .auth-layout {
-    @apply min-h-dvh bg-white md:grid md:grid-cols-[minmax(320px,0.9fr)_1.1fr];
-  }
-
-  .auth-aside {
-    @apply relative hidden min-h-dvh flex-col overflow-hidden border-r border-blue-100 bg-[#f3f7ff]
-      p-10 md:flex lg:p-14;
-  }
-
-  .auth-intro {
-    @apply relative z-10 my-auto pt-16 pb-40;
-  }
-
-  .auth-intro h2 {
-    @apply text-[clamp(1.5rem,3.3vw,3.1rem)] leading-[1.28] font-extrabold tracking-tighter;
-  }
-
-  .auth-art {
-    @apply pointer-events-none absolute right-0 -bottom-10 flex items-end;
-    transform: rotate(-13deg);
-  }
-
-  .auth-art-card {
-    @apply -mr-7 grid size-44 place-items-center rounded-[28px] border border-white bg-white/85
-      text-blue-500 shadow-[0_15px_60px_#2860c72a] lg:size-56;
-  }
-
-  .auth-art-card:last-child {
-    @apply -mb-5 bg-blue-600 text-white;
-    transform: rotate(18deg);
-  }
-
-  .auth-main {
-    @apply flex min-h-dvh flex-col items-center justify-center bg-white px-6 py-10;
+    @apply bg-background font-sans text-foreground antialiased;
   }
 }

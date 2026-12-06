@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react"
-import { BookOpen, CreditCard, LogOut, Menu, Settings, Users, Wallet, X } from "lucide-react"
+import { ChevronDown, CircleAlert, LogOut, Menu } from "lucide-react"
 import { getGroups, getSession, logout } from "./api.js"
+import ThemeToggle from "@/components/ThemeToggle"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import AuthPage from "./pages/AuthPage.jsx"
 import CardsPage from "./pages/CardsPage.jsx"
 import GroupsPage from "./pages/GroupsPage.jsx"
@@ -13,19 +21,124 @@ function currentPage() {
   return "ledger"
 }
 
-function NavLink({ icon: Icon, page, active, onClick, children }) {
+const activeNav = "bg-accent text-accent-foreground"
+
+function NavLink({ route, active, children }) {
   return (
-    <a className="nav-link" href={`#${page}`} aria-current={active ? "page" : undefined} onClick={onClick}>
-      <Icon size={17} aria-hidden="true" />
-      <span className="truncate">{children}</span>
-    </a>
+    <Button asChild variant="ghost" size="sm" className={active ? activeNav : "text-muted-foreground"}>
+      <a href={`#${route}`} aria-current={active ? "page" : undefined}>{children}</a>
+    </Button>
+  )
+}
+
+function MenuLink({ route, active, children }) {
+  return (
+    <DropdownMenuItem asChild className={active ? activeNav : undefined}>
+      <a href={`#${route}`} aria-current={active ? "page" : undefined}>
+        <span className="truncate">{children}</span>
+      </a>
+    </DropdownMenuItem>
+  )
+}
+
+function GroupLinks({ page, groups, groupError, reloadGroups }) {
+  const managingGroups = page === "groups" || page.startsWith("groups/")
+  return (
+    <>
+      {groups.map((group) => (
+        <MenuLink key={group.id} route={`group/${group.id}`} active={page === `group/${group.id}`}>
+          {group.name}
+        </MenuLink>
+      ))}
+      {groupError && <DropdownMenuItem onSelect={reloadGroups}>그룹 목록 다시 불러오기</DropdownMenuItem>}
+      {(groups.length > 0 || groupError) && <DropdownMenuSeparator />}
+      <MenuLink route="groups" active={managingGroups}>그룹 관리 및 참여</MenuLink>
+    </>
+  )
+}
+
+function WorkspaceHeader({ user, page, groupLinks, signOut, signingOut, signOutError }) {
+  const inGroups = page.startsWith("group/") || page === "groups" || page.startsWith("groups/")
+
+  return (
+    <header className="sticky top-0 z-40 h-14 shrink-0 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-5">
+          <Button variant="ghost" asChild className="-ml-2 px-2 text-base font-semibold tracking-tight">
+            <a href="#ledger">Cardy</a>
+          </Button>
+          <nav className="hidden items-center gap-1 sm:flex" aria-label="가계부 메뉴">
+            <NavLink route="ledger" active={page === "ledger"}>내 가계부</NavLink>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="sm" className={inGroups ? activeNav : "text-muted-foreground"}>
+                  그룹 <ChevronDown aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="max-h-[min(24rem,65dvh)] w-56">
+                <GroupLinks {...groupLinks} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <NavLink route="cards" active={page === "cards"}>카드 관리</NavLink>
+          </nav>
+          <nav className="sm:hidden" aria-label="가계부 메뉴">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" aria-label="가계부 메뉴 열기">
+                  <Menu aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="max-h-[min(24rem,65dvh)] w-56">
+                <MenuLink route="ledger" active={page === "ledger"}>내 가계부</MenuLink>
+                <MenuLink route="cards" active={page === "cards"}>카드 관리</MenuLink>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>그룹</DropdownMenuLabel>
+                <GroupLinks {...groupLinks} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </nav>
+        </div>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <ThemeToggle />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" className="gap-2 px-1.5"
+                aria-label="계정 메뉴">
+                <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold">
+                  {Array.from(user.name.trim())[0] ?? user.email[0].toUpperCase()}
+                </span>
+                <span className="hidden max-w-28 truncate md:inline">{user.name}</span>
+                <ChevronDown className="hidden md:inline" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuLabel className="grid gap-0.5">
+                <span className="truncate">{user.name}</span>
+                <span className="truncate text-xs font-normal text-muted-foreground" title={user.email}>{user.email}</span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={signOut} disabled={signingOut}>
+                <LogOut aria-hidden="true" />
+                {signingOut ? "로그아웃 중…" : "로그아웃"}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      {signOutError && (
+        <Alert variant="destructive" className="absolute top-16 right-4 w-[calc(100%-2rem)] max-w-sm shadow-sm sm:right-6">
+          <CircleAlert />
+          <AlertDescription>{signOutError}</AlertDescription>
+        </Alert>
+      )}
+    </header>
   )
 }
 
 function Workspace({ user, onSignOut }) {
   const [page, setPage] = useState(currentPage)
-  const [drawer, setDrawer] = useState(false)
   const [groups, setGroups] = useState([])
+  const [groupsLoading, setGroupsLoading] = useState(true)
   const [groupRevision, setGroupRevision] = useState(0)
   const [groupError, setGroupError] = useState("")
   const [signingOut, setSigningOut] = useState(false)
@@ -34,8 +147,7 @@ function Workspace({ user, onSignOut }) {
   useEffect(() => {
     function onHashChange() {
       setPage(currentPage())
-      setDrawer(false)
-      document.getElementById("main-content")?.scrollTo(0, 0)
+      window.scrollTo(0, 0)
     }
     window.addEventListener("hashchange", onHashChange)
     return () => window.removeEventListener("hashchange", onHashChange)
@@ -45,21 +157,23 @@ function Workspace({ user, onSignOut }) {
     const controller = new AbortController()
     getGroups(controller.signal)
       .then(({ groups }) => {
+        if (controller.signal.aborted) return
         setGroups(groups)
         setGroupError("")
       })
       .catch((error) => {
         if (!controller.signal.aborted) setGroupError(error.message)
       })
+      .finally(() => {
+        if (!controller.signal.aborted) setGroupsLoading(false)
+      })
     return () => controller.abort()
   }, [groupRevision])
 
   function reloadGroups() {
+    setGroupsLoading(true)
+    setGroupError("")
     setGroupRevision((value) => value + 1)
-  }
-
-  function closeDrawer() {
-    setDrawer(false)
   }
 
   async function signOut() {
@@ -77,91 +191,27 @@ function Workspace({ user, onSignOut }) {
 
   const [section, id] = page.split("/")
   const group = groups.find((group) => String(group.id) === id)
-  const pageLabel = { ledger: "내 가계부", cards: "카드 관리", groups: "그룹 관리" }
-  const title = section === "group" ? group?.name ?? "그룹 가계부" : pageLabel[section]
 
   return (
-    <div className="workspace">
-      <a className="skip-link" href="#main-content" onClick={(event) => {
-        event.preventDefault()
-        document.getElementById("main-content").focus()
-      }}>본문으로 건너뛰기</a>
-      {drawer && <button className="drawer-backdrop" type="button" onClick={closeDrawer} aria-label="메뉴 닫기" />}
-      <aside id="workspace-sidebar" className="sidebar" data-open={drawer} aria-label="서비스 메뉴"
-        onKeyDown={(event) => { if (event.key === "Escape") closeDrawer() }}>
-        <div className="flex items-center justify-between px-2 pt-1">
-          <a className="brand" href="#ledger" onClick={closeDrawer}>
-            <span className="brand-icon"><Wallet size={18} aria-hidden="true" /></span>
-            Cardy
-          </a>
-          <button type="button" className="icon-button md:hidden" onClick={closeDrawer} aria-label="메뉴 닫기">
-            <X size={18} />
-          </button>
-        </div>
-
-        <nav className="mt-10 min-h-0 flex-1 overflow-y-auto" aria-label="가계부 메뉴">
-          <div className="space-y-1">
-            <NavLink icon={BookOpen} page="ledger" active={section === "ledger"} onClick={closeDrawer}>내 가계부</NavLink>
-            <NavLink icon={CreditCard} page="cards" active={section === "cards"} onClick={closeDrawer}>카드 관리</NavLink>
-          </div>
-          <div className="mt-8 space-y-1">
-            <h2 className="mb-2 px-3 text-xs font-semibold text-muted">그룹</h2>
-            {groups.map((group) => (
-              <NavLink key={group.id} icon={Users} page={`group/${group.id}`}
-                active={page === `group/${group.id}`} onClick={closeDrawer}>
-                {group.name}
-              </NavLink>
-            ))}
-            <NavLink icon={Settings} page="groups" active={section === "groups"} onClick={closeDrawer}>
-              그룹 관리 및 참여
-            </NavLink>
-            {groupError && (
-              <button type="button" className="mx-3 my-2 text-xs text-accent underline" onClick={reloadGroups}>
-                그룹 목록 다시 불러오기
-              </button>
-            )}
-          </div>
-        </nav>
-
-        <div className="mt-6 border-t border-line pt-4">
-          <div className="flex items-center gap-2.5 px-1">
-            <span className="avatar" aria-hidden="true">{Array.from(user.name)[0]}</span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-bold">{user.name}</p>
-              <p className="truncate text-xs text-muted" title={user.email}>{user.email}</p>
-            </div>
-            <button className="icon-button shrink-0" title="로그아웃" aria-label="로그아웃"
-              type="button" onClick={signOut} disabled={signingOut}>
-              <LogOut size={17} />
-            </button>
-          </div>
-          {signOutError && <p className="mt-2 text-xs text-danger" role="alert">{signOutError}</p>}
-        </div>
-      </aside>
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-white px-3 md:hidden">
-          <button className="icon-button" type="button" aria-label="메뉴 열기"
-            aria-expanded={drawer} aria-controls="workspace-sidebar" onClick={() => setDrawer(true)}>
-            <Menu size={20} aria-hidden="true" />
-          </button>
-          <span className="min-w-0 truncate text-sm font-semibold">{title}</span>
-        </header>
-        {section === "ledger" || section === "group" ? (
-          <main className="ledger-snap" id="main-content" tabIndex={-1}>
-            <LedgerPage key={page} groupId={id} groupName={group?.name} onAccessLost={reloadGroups} />
-          </main>
-        ) : (
-          <main className="min-h-0 flex-1 overflow-y-auto" id="main-content" tabIndex={-1}>
-            <div className="page">
-              {section === "cards" && <CardsPage />}
-              {section === "groups" && (
-                <GroupsPage groupId={id} groups={groups} userId={user.id} onGroupsChange={reloadGroups} />
-              )}
-            </div>
-          </main>
+    <div className="flex min-h-dvh flex-col">
+      <Button asChild size="sm" className="sr-only z-50 focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
+        <a href="#main-content" onClick={(event) => {
+          event.preventDefault()
+          document.getElementById("main-content")?.focus()
+        }}>본문으로 건너뛰기</a>
+      </Button>
+      <WorkspaceHeader user={user} page={page} groupLinks={{ page, groups, groupError, reloadGroups }}
+        signOut={signOut} signingOut={signingOut} signOutError={signOutError} />
+      <main className="min-h-0 min-w-0 flex-1 outline-none" id="main-content" tabIndex={-1}>
+        {(section === "ledger" || section === "group") && (
+          <LedgerPage key={page} groupId={id} groupName={group?.name} onAccessLost={reloadGroups} />
         )}
-      </div>
+        {section === "cards" && <CardsPage />}
+        {section === "groups" && (
+          <GroupsPage groupId={id} groups={groups} groupsLoading={groupsLoading} groupsError={groupError}
+            userId={user.id} onGroupsChange={reloadGroups} />
+        )}
+      </main>
     </div>
   )
 }
@@ -185,7 +235,7 @@ export default function App() {
     function syncSession() {
       if (document.visibilityState === "hidden") return
       getSession().then(({ user: next }) => {
-        setUser((current) => (current?.id === next?.id ? current : next))
+        setUser((current) => (current !== undefined && current?.id === next?.id ? current : next))
       }).catch(() => {})
     }
     window.addEventListener("focus", syncSession)
@@ -200,14 +250,19 @@ export default function App() {
     return (
       <main className="grid min-h-dvh place-items-center p-6">
         {error ? (
-          <div className="panel max-w-sm text-center">
-            <p className="text-sm text-danger" role="alert">{error}</p>
-            <button className="button mt-4" type="button" onClick={() => {
-              setError("")
-              setAttempt((value) => value + 1)
-            }}>다시 시도</button>
-          </div>
-        ) : <p className="text-sm text-muted" role="status">로그인 상태를 확인하고 있어요.</p>}
+          <Card className="w-full max-w-sm">
+            <CardContent className="grid gap-4">
+              <Alert variant="destructive">
+                <CircleAlert />
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+              <Button type="button" onClick={() => {
+                setError("")
+                setAttempt((value) => value + 1)
+              }}>다시 시도</Button>
+            </CardContent>
+          </Card>
+        ) : <p className="text-sm text-muted-foreground" role="status">로그인 상태 확인 중…</p>}
       </main>
     )
   }

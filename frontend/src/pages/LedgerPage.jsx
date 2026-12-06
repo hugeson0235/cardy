@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
-import {
-  ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChevronLeft, ChevronRight, CreditCard, RefreshCw, Users,
-} from "lucide-react"
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CreditCard, RefreshCw, Users } from "lucide-react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { getCards, getCategories, getGroupDashboard, getPersonalDashboard, refreshCards } from "../api.js"
 import {
   dayLabel, dayNumber, money, monthLabel, netTotal, number, percent, primaryCurrency, shiftMonth, todayInSeoul,
@@ -14,12 +16,14 @@ const SpendingLineChart = lazy(() => import("../components/SpendingLineChart.jsx
 
 function MonthStepper({ month, currentMonth, onChange }) {
   return (
-    <div className="inline-flex items-center rounded-lg border border-line bg-white p-0.5" aria-label="조회 월">
-      <button type="button" className="icon-button size-8" onClick={() => onChange(shiftMonth(month, -1))}
-        aria-label="이전 달" disabled={month === "0001-01"}><ChevronLeft size={17} /></button>
-      <span className="min-w-[108px] px-1 text-center text-sm font-bold" aria-live="polite">{monthLabel(month)}</span>
-      <button type="button" className="icon-button size-8" onClick={() => onChange(shiftMonth(month, 1))}
-        aria-label="다음 달" disabled={month >= currentMonth}><ChevronRight size={17} /></button>
+    <div className="inline-flex items-center gap-0.5" role="group" aria-label="조회 월">
+      <Button type="button" variant="outline" size="icon" className="size-8" onClick={() => onChange(shiftMonth(month, -1))}
+        aria-label="이전 달" disabled={month === "0001-01"}><ChevronLeft /></Button>
+      <span className="min-w-26 px-1 text-center text-sm font-medium tabular-nums" aria-live="polite">
+        {monthLabel(month)}
+      </span>
+      <Button type="button" variant="outline" size="icon" className="size-8" onClick={() => onChange(shiftMonth(month, 1))}
+        aria-label="다음 달" disabled={month >= currentMonth}><ChevronRight /></Button>
     </div>
   )
 }
@@ -31,10 +35,7 @@ function Metrics({ data, currency }) {
   const comparable = Boolean(comparisonFrom && comparisonTo)
   const diff = current - previous
   const delta = diff > 0 ? `+${money(diff, currency)}` : money(diff, currency)
-  const rate = previous > 0 ? percent(diff / previous).replace(/^-/, "") : ""
-  const Direction = diff > 0 ? ArrowUpRight : ArrowDownRight
-  const trendColor = diff > 0 ? "bg-rose-50 text-rose-700"
-    : diff < 0 ? "bg-emerald-50 text-emerald-700" : "bg-surface text-muted"
+  const rate = previous > 0 ? percent(diff / previous) : ""
   const otherTotals = data.totals.filter((row) => row.currency !== currency)
   const estimatedCount = data.totals.reduce((sum, { estimated_count }) => sum + estimated_count, 0)
   const { from, to } = data.period
@@ -45,95 +46,102 @@ function Metrics({ data, currency }) {
   const barMax = Math.max(current, previous, 0)
 
   return (
-    <section className="panel @container rounded-2xl border-slate-200/90 bg-linear-to-br from-blue-50/65 via-white via-55% to-white shadow-xs"
-      aria-label="월별 요약">
-      <div className="grid items-center gap-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_minmax(15rem,auto)] @min-[40rem]:gap-x-8">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-muted">이번 달 총지출</h2>
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <strong className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-none font-extrabold tracking-tight break-words tabular-nums">
-              {money(current, currency)}
-            </strong>
-            {comparable && (
-              <span className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-xs leading-4 font-semibold tabular-nums ${trendColor}`}>
-                {diff === 0 ? "전월 동일" : (
-                  <>
-                    <Direction size={14} className="shrink-0" aria-hidden="true" />
-                    <span>
-                      <span className="sr-only">전월 대비 </span>
-                      {rate ? `${rate} · ${delta}` : delta}
-                    </span>
-                  </>
-                )}
-              </span>
+    <Card className="gap-4 py-5 sm:py-6" aria-labelledby="summary-title">
+      <CardContent className="@container px-4 sm:px-6">
+        <div className="grid items-center gap-4 @min-[38rem]:grid-cols-[minmax(0,1fr)_minmax(15rem,auto)] @min-[38rem]:gap-x-8">
+          <div className="min-w-0">
+            <h2 id="summary-title" className="text-sm font-medium text-muted-foreground">이번 달 총지출</h2>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <strong className="min-w-0 text-3xl leading-tight font-semibold tracking-tight break-words tabular-nums sm:text-4xl">
+                {money(current, currency)}
+              </strong>
+              {comparable && (
+                <Badge variant="secondary" className="h-auto max-w-full whitespace-normal tabular-nums">
+                  {diff === 0 ? "전월 동일" : (
+                    <>
+                      <span aria-hidden="true">{diff > 0 ? "▲" : "▼"}</span>
+                      <span>전월 대비 {rate ? `${rate} · ${delta}` : delta}</span>
+                    </>
+                  )}
+                </Badge>
+              )}
+            </div>
+            {otherTotals.length > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-1.5">
+                {otherTotals.map((row) => (
+                  <li key={row.currency}><Badge variant="outline">{money(row.net_minor, row.currency)}</Badge></li>
+                ))}
+              </ul>
             )}
           </div>
-          {otherTotals.length > 0 && (
-            <ul className="mt-2.5 flex flex-wrap gap-1.5">
-              {otherTotals.map((row) => (
-                <li key={row.currency} className="tag bg-white px-2 ring-1 ring-line ring-inset">
-                  {money(row.net_minor, row.currency)}
-                </li>
-              ))}
-            </ul>
-          )}
+          <dl className="grid grid-cols-2 divide-x divide-border rounded-lg border bg-muted/40">
+            <div className="min-w-0 px-3 py-2.5 sm:px-4">
+              <dt className="text-xs text-muted-foreground">거래 건수</dt>
+              <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-sm font-semibold tabular-nums">
+                <span>{number(data.total)}건</span>
+                {estimatedCount > 0 && <Badge variant="outline">잠정 {number(estimatedCount)}건</Badge>}
+              </dd>
+            </div>
+            <div className="min-w-0 px-3 py-2.5 sm:px-4">
+              <dt className="text-xs text-muted-foreground">일평균 지출</dt>
+              <dd className="mt-1 text-sm font-semibold break-words tabular-nums">{dailyAverage}</dd>
+            </div>
+          </dl>
         </div>
-        <dl className="grid grid-cols-2 divide-x divide-line/80 rounded-xl border border-slate-200/80 bg-slate-50/70">
-          <div className="min-w-0 px-3 py-2.5 sm:px-4">
-            <dt className="text-xs font-semibold text-muted">거래 건수</dt>
-            <dd className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-bold sm:text-base">
-              <span>{number(data.total)}건</span>
-              {estimatedCount > 0 && <span className="tag bg-white leading-4 ring-1 ring-line ring-inset">잠정 {number(estimatedCount)}건</span>}
-            </dd>
+        {comparable && barMax > 0 && (
+          <div className="mt-4 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t pt-4 text-xs tabular-nums sm:gap-x-4">
+            <span className="font-medium">이번 달</span>
+            <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+              <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(current, 0) / barMax * 100}%` }} />
+            </div>
+            <span className="text-right font-semibold">{money(current, currency)}</span>
+            <div className="flex flex-col items-start gap-0.5 text-muted-foreground @min-[30rem]:flex-row @min-[30rem]:items-center @min-[30rem]:gap-2">
+              <span className="font-medium">지난달</span>
+              <span className="text-[10px] whitespace-nowrap">
+                {dayLabel(comparisonFrom)}{comparisonFrom !== comparisonTo && `–${dayNumber(comparisonTo)}일`}
+              </span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+              <div className="h-full rounded-full bg-muted-foreground/30" style={{ width: `${Math.max(previous, 0) / barMax * 100}%` }} />
+            </div>
+            <span className="text-right font-medium text-muted-foreground">{money(previous, currency)}</span>
           </div>
-          <div className="min-w-0 px-3 py-2.5 sm:px-4">
-            <dt className="text-xs font-semibold text-muted">일평균 지출</dt>
-            <dd className="mt-1 text-sm font-bold break-words sm:text-base">{dailyAverage}</dd>
-          </div>
-        </dl>
-      </div>
-      {comparable && barMax > 0 && (
-        <div className="mt-5 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t border-line/80 pt-4 text-xs tabular-nums sm:gap-x-4">
-          <span className="font-semibold">이번 달</span>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
-            <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(current, 0) / barMax * 100}%` }} />
-          </div>
-          <span className="text-right font-bold">{money(current, currency)}</span>
-          <div className="flex flex-col items-start gap-0.5 @min-[30rem]:flex-row @min-[30rem]:items-center @min-[30rem]:gap-2">
-            <span className="font-semibold text-muted">지난달</span>
-            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] leading-4 font-medium whitespace-nowrap text-muted">
-              {dayLabel(comparisonFrom)}{comparisonFrom !== comparisonTo && `–${dayNumber(comparisonTo)}일`}
-            </span>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
-            <div className="h-full rounded-full bg-[#cbd5e1]" style={{ width: `${Math.max(previous, 0) / barMax * 100}%` }} />
-          </div>
-          <span className="text-right font-semibold text-muted">{money(previous, currency)}</span>
-        </div>
-      )}
-    </section>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
 function MemberTotals({ members }) {
   return (
-    <section className="panel">
-      <h2 className="section-title flex items-center gap-2"><Users size={17} className="text-accent" /> 구성원별 지출</h2>
-      <ul className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-        {members.map((member) => (
-          <li key={member.id} className="flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5">
-            <span className="avatar size-8" aria-hidden="true">{Array.from(member.name)[0]}</span>
-            <div className="min-w-0 flex-1">
-              <p className="break-words text-sm font-bold">{member.name}</p>
-              <p className="text-xs text-muted">{number(member.transaction_count)}건</p>
-            </div>
-            <p className="min-w-0 text-right text-sm font-bold break-words">
-              {member.totals.length ? member.totals.map((row) => money(row.net_minor, row.currency)).join(" · ") : "거래 없음"}
-            </p>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <Card className="gap-4 py-5" aria-labelledby="member-totals-title">
+      <CardHeader className="px-4 sm:px-6">
+        <CardTitle><h2 id="member-totals-title">구성원별 지출</h2></CardTitle>
+      </CardHeader>
+      <CardContent className="px-4 sm:px-6">
+        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {members.map((member) => (
+            <li key={member.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg border bg-muted/35 px-3 py-2.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <span className="min-w-0 text-sm font-medium break-words">{member.name}</span>
+                <Badge variant="secondary">{number(member.transaction_count)}건</Badge>
+              </div>
+              <span className="min-w-0 text-sm font-semibold break-words tabular-nums">
+                {member.totals.length ? member.totals.map((row) => money(row.net_minor, row.currency)).join(" · ") : "거래 없음"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  )
+}
+
+function LoadingCard({ children }) {
+  return (
+    <Card className="px-4 py-5 sm:px-6">
+      <p className="text-sm text-muted-foreground" role="status">{children}</p>
+    </Card>
   )
 }
 
@@ -153,13 +161,14 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
   const dashboardRef = useRef(null)
   const transactionsRef = useRef(null)
 
-  const data = overview?.month === month ? overview : null
-  const error = loadError?.month === month ? loadError.message : ""
+  const data = overview?.groupId === groupId && overview?.data.month === month ? overview.data : null
+  const error = loadError?.month === month && loadError.groupId === groupId ? loadError.message : ""
 
   useEffect(() => {
     const controller = new AbortController()
     getCategories(controller.signal)
       .then(({ categories }) => {
+        if (controller.signal.aborted) return
         setCategories(categories)
         setCatalogError("")
       })
@@ -172,7 +181,9 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
   useEffect(() => {
     if (groupId) return
     const controller = new AbortController()
-    getCards(controller.signal).then(setCardOverview).catch(() => {
+    getCards(controller.signal).then((cards) => {
+      if (!controller.signal.aborted) setCardOverview(cards)
+    }).catch(() => {
       // Card availability is only used for the optional link to card setup.
     })
     return () => controller.abort()
@@ -184,7 +195,8 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
       ? getGroupDashboard(groupId, { month, limit: 1 }, controller.signal)
       : getPersonalDashboard({ month, limit: 1 }, controller.signal)
     request.then((data) => {
-      setOverview(data)
+      if (controller.signal.aborted) return
+      setOverview({ groupId, data })
       setLoadError(null)
     }).catch((error) => {
       if (!controller.signal.aborted) {
@@ -192,11 +204,26 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
           setOverview(null)
           onAccessLost?.()
         }
-        setLoadError({ month, message: error.message })
+        setLoadError({ groupId, month, message: error.message })
       }
     })
     return () => controller.abort()
   }, [groupId, month, revision])
+
+  useEffect(() => {
+    if (!groupId) return
+
+    function revalidateGroup() {
+      if (document.visibilityState !== "hidden") setRevision((value) => value + 1)
+    }
+
+    window.addEventListener("focus", revalidateGroup)
+    document.addEventListener("visibilitychange", revalidateGroup)
+    return () => {
+      window.removeEventListener("focus", revalidateGroup)
+      document.removeEventListener("visibilitychange", revalidateGroup)
+    }
+  }, [groupId])
 
   function reload() {
     setRevision((value) => value + 1)
@@ -222,7 +249,8 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
   }
 
   function jumpTo(ref) {
-    ref.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+    ref.current?.focus({ preventScroll: true })
+    ref.current?.scrollIntoView({ block: "start" })
   }
 
   function selectCalendarDate(nextDate) {
@@ -230,64 +258,75 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
     if (nextDate) jumpTo(transactionsRef)
   }
 
-  const title = groupId ? overview?.group?.name ?? groupName ?? "그룹 가계부" : "내 가계부"
+  const title = groupId ? data?.group?.name ?? groupName ?? "그룹 가계부" : "내 가계부"
   const currency = data ? primaryCurrency(data.totals, data.previous_totals) : "KRW"
   const today = data?.today ?? todayInSeoul()
-  const needsCards = data?.total === 0 && cardOverview && !cardOverview.cards.some(({ registered }) => registered)
+  const needsCards = !groupId && data?.total === 0 && cardOverview && !cardOverview.cards.some(({ registered }) => registered)
 
   return (
-    <>
-      <section ref={dashboardRef} className="snap-section snap-section-dashboard" aria-label="대시보드">
-        <div className="page flex w-full flex-1 flex-col">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-            <h1 className="page-title">{title}</h1>
-            <div className="flex flex-wrap items-center gap-2">
+    <div className="h-[calc(100dvh-3.5rem)] snap-y snap-mandatory overflow-y-auto overscroll-y-contain scroll-smooth motion-reduce:scroll-auto">
+      <section ref={dashboardRef} className="min-h-full snap-start snap-always outline-none" aria-label="대시보드" tabIndex={-1}>
+        <div className="mx-auto flex min-h-[calc(100dvh-3.5rem)] w-full max-w-6xl flex-col px-4 py-6 sm:px-6 sm:py-8">
+          <header className="mb-5 flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
+            <h1 className="min-w-0 text-2xl font-semibold tracking-tight break-words sm:text-3xl">{title}</h1>
+            <div className="flex flex-wrap items-center gap-2.5">
               <MonthStepper month={month} currentMonth={today.slice(0, 7)} onChange={(next) => {
                 setMonth(next)
                 setDate("")
               }} />
               {groupId ? (
-                <a className="button" href={`#groups/${groupId}`}><Users size={15} /> 멤버·초대 관리</a>
+                <Button variant="outline" size="sm" asChild>
+                  <a href={`#groups/${groupId}`}><Users /> 멤버·초대 관리</a>
+                </Button>
               ) : (
-                <button type="button" className="button" onClick={refresh} disabled={refreshing}>
-                  <RefreshCw size={15} className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
+                <Button type="button" variant="outline" size="sm" onClick={refresh} disabled={refreshing}>
+                  <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
                   {refreshing ? "갱신 중…" : "거래 갱신"}
-                </button>
+                </Button>
               )}
             </div>
-          </div>
-
-          {catalogError && (
-            <div className="notice-error mb-4 flex flex-wrap items-center justify-between gap-2" role="alert">
-              <span>대분류를 불러오지 못했어요. {catalogError}</span>
-              <button className="button" type="button" onClick={() => setCatalogAttempt((value) => value + 1)}>다시 불러오기</button>
-            </div>
-          )}
-          {refreshError && <p className="notice-error mb-4 whitespace-pre-line" role="alert">{refreshError}</p>}
-          {refreshNotice && <p className="notice-success mb-4" role="status">{refreshNotice}</p>}
+          </header>
 
           <div className="flex-1 space-y-4">
-            {error && (
-              <div className="panel">
-                <p className="notice-error" role="alert">{error}</p>
-                <button type="button" className="button mt-3" onClick={() => { setLoadError(null); reload() }}>
-                  다시 불러오기
-                </button>
-              </div>
+            {catalogError && (
+              <Alert variant="destructive">
+                <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                  <p>대분류를 불러오지 못했어요. {catalogError}</p>
+                  <Button variant="outline" size="sm" type="button" onClick={() => setCatalogAttempt((value) => value + 1)}>다시 불러오기</Button>
+                </AlertDescription>
+              </Alert>
             )}
-            {!data && !error && <p className="panel text-sm text-muted" role="status">가계부를 불러오고 있어요.</p>}
+            {refreshError && <Alert variant="destructive"><AlertDescription className="whitespace-pre-line">{refreshError}</AlertDescription></Alert>}
+            {refreshNotice && <Alert role="status"><AlertDescription>{refreshNotice}</AlertDescription></Alert>}
+
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                  <p>{error}</p>
+                  <Button type="button" variant="outline" size="sm" onClick={() => {
+                    setLoadError(null)
+                    reload()
+                  }}>
+                    다시 불러오기
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
+            {!data && !error && <LoadingCard>가계부를 불러오고 있어요.</LoadingCard>}
             {data && (
               <>
-                {needsCards && (
-                  <section className="panel flex flex-wrap items-center justify-between gap-3 border-blue-100 bg-accent-soft">
-                    <h2 className="section-title">등록된 카드가 없어요</h2>
-                    <a href="#cards" className="button button-primary"><CreditCard size={16} /> 카드 연결하러 가기</a>
-                  </section>
-                )}
                 <Metrics data={data} currency={currency} />
+                {needsCards && (
+                  <Card className="flex-row flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+                    <h2 className="text-sm font-semibold">등록된 카드가 없어요</h2>
+                    <Button size="sm" asChild>
+                      <a href="#cards"><CreditCard /> 카드 연결하러 가기</a>
+                    </Button>
+                  </Card>
+                )}
                 {data.members && <MemberTotals members={data.members} />}
-                <Suspense fallback={<p className="panel text-sm text-muted" role="status">차트를 불러오고 있어요.</p>}>
-                  <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+                <Suspense fallback={<LoadingCard>차트를 불러오고 있어요.</LoadingCard>}>
+                  <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
                     <SpendingLineChart dashboard={data} currency={currency} />
                     <CategoryPieChart totals={data.categories} categories={categories} currency={currency} />
                   </div>
@@ -299,28 +338,29 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
           </div>
 
           {!error && (
-            <div className="mt-6 flex justify-center pt-2">
-              <button type="button" className="button rounded-full px-4 text-xs text-muted hover:text-ink"
+            <div className="mt-6 flex justify-center">
+              <Button type="button" variant="outline" size="sm" className="rounded-full px-4"
                 onClick={() => jumpTo(transactionsRef)}>
-                거래내역 <ArrowDown size={14} />
-              </button>
+                거래내역 <ArrowDown />
+              </Button>
             </div>
           )}
         </div>
       </section>
 
       {!error && (
-        <section ref={transactionsRef} className="snap-section border-t border-line bg-surface/60" aria-label="거래내역">
-          <div className="page w-full flex-1">
+        <section ref={transactionsRef} className="min-h-full snap-start snap-always border-t bg-muted/35 outline-none"
+          aria-label="거래내역" tabIndex={-1}>
+          <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
             <div className="mb-4 flex items-center justify-between gap-3">
-              <span className="text-xs font-bold tracking-wide text-muted">{monthLabel(month)}</span>
-              <button type="button" className="button rounded-full px-4 text-xs text-muted hover:text-ink"
+              <span className="text-sm font-medium text-muted-foreground">{monthLabel(month)}</span>
+              <Button type="button" variant="outline" size="sm" className="rounded-full px-4"
                 onClick={() => jumpTo(dashboardRef)}>
-                대시보드 <ArrowUp size={14} />
-              </button>
+                대시보드 <ArrowUp />
+              </Button>
             </div>
             <TransactionsList
-              key={month}
+              key={JSON.stringify([groupId, month])}
               month={month}
               groupId={groupId}
               categories={categories}
@@ -333,6 +373,6 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
           </div>
         </section>
       )}
-    </>
+    </div>
   )
 }

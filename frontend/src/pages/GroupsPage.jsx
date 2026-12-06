@@ -179,7 +179,6 @@ export default function GroupsPage({ groupId, groups, userId, onGroupsChange }) 
     <>
       <div className="mb-5">
         <h1 className="page-title">그룹 관리 및 참여</h1>
-        <p className="mt-2 text-sm leading-6 text-muted">그룹을 만들거나 초대 코드로 함께 가계부를 관리하세요.</p>
       </div>
 
       {error && <p role="alert" className="notice-error mb-4">{error}</p>}
@@ -187,7 +186,6 @@ export default function GroupsPage({ groupId, groups, userId, onGroupsChange }) 
       <div className="mb-4 grid items-start gap-4 lg:grid-cols-2">
         <section className="panel">
           <h2 className="section-title">그룹 만들기</h2>
-          <p className="section-note">그룹을 만들면 내 모든 카드 거래가 그룹에 공유돼요.</p>
           <form className="mt-4 flex flex-wrap gap-2" onSubmit={(event) => submit(event, false)}>
             <input name="value" className="input flex-1" aria-label="그룹 이름" placeholder="그룹 이름" maxLength={100} required />
             <button className="button button-primary" type="submit" disabled={Boolean(busy)}>
@@ -197,9 +195,8 @@ export default function GroupsPage({ groupId, groups, userId, onGroupsChange }) 
         </section>
         <section className="panel">
           <h2 className="section-title">초대 코드로 참여</h2>
-          <p className="section-note" id="join-note">참여 시 모든 카드 거래가 그룹에 공유됩니다.</p>
           <form className="mt-4 flex flex-wrap gap-2" onSubmit={(event) => submit(event, true)}>
-            <input name="value" className="input flex-1 uppercase" aria-label="초대 코드" aria-describedby="join-note"
+            <input name="value" className="input flex-1 uppercase" aria-label="초대 코드"
               placeholder="초대 코드" maxLength={32} autoCapitalize="characters" spellCheck={false} required />
             <button className="button button-primary" type="submit" disabled={Boolean(busy)}>
               <ArrowRight size={15} /> {busy === "join" ? "참여 중…" : "그룹 참여"}

@@ -4,7 +4,7 @@ import {
   CreditCard, ReceiptText, RefreshCw, Users, Wallet,
 } from "lucide-react"
 import { getCards, getCategories, getGroupDashboard, getPersonalDashboard, refreshCards } from "../api.js"
-import { dayLabel, money, monthLabel, netTotal, number, percent, primaryCurrency, shiftMonth, todayInSeoul } from "../format.js"
+import { money, monthLabel, netTotal, number, percent, primaryCurrency, shiftMonth, todayInSeoul } from "../format.js"
 import SpendingCalendar from "../components/SpendingCalendar.jsx"
 import TransactionsList from "../components/TransactionsList.jsx"
 
@@ -30,48 +30,48 @@ function Metrics({ data, currency }) {
   const diff = current - previous
   const delta = diff > 0 ? `+${money(diff, currency)}` : money(diff, currency)
   const Direction = diff > 0 ? ArrowUpRight : diff < 0 ? ArrowDownRight : null
-  const range = data.comparison_period
   const otherTotals = data.totals.filter((row) => row.currency !== currency)
   const estimatedCount = data.totals.reduce((sum, { estimated_count }) => sum + estimated_count, 0)
 
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
-      <section className="panel">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-muted">이번 달 총지출</h2>
-          <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-accent"><Wallet size={15} /></span>
+    <section className="panel" aria-label="월별 요약">
+      <div className="grid gap-5 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-line">
+        <div className="sm:pr-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-muted">이번 달 총지출</h2>
+            <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-accent"><Wallet size={15} /></span>
+          </div>
+          <strong className="metric">{money(current, currency)}</strong>
+          {otherTotals.length > 0 && (
+            <p className="mt-1.5 text-xs text-muted">
+              {otherTotals.map((row) => money(row.net_minor, row.currency)).join(" · ")}
+            </p>
+          )}
         </div>
-        <strong className="metric">{money(current, currency)}</strong>
-        <p className="section-note">{otherTotals.length
-          ? otherTotals.map((row) => money(row.net_minor, row.currency)).join(" · ")
-          : "승인 금액에서 환불을 뺀 순지출"}</p>
-      </section>
-      <section className="panel">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-muted">전월 대비</h2>
-          <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-accent">
-            {comparable && Direction ? <Direction size={16} /> : <ChartNoAxesCombined size={15} />}
-          </span>
+        <div className="sm:px-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-muted">전월 대비</h2>
+            <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-accent">
+              {comparable && Direction ? <Direction size={16} /> : <ChartNoAxesCombined size={15} />}
+            </span>
+          </div>
+          <strong className={`metric ${comparable && diff < 0 ? "text-emerald-700" : ""}`}>{comparable ? delta : "—"}</strong>
+          {comparable && previous > 0 && (
+            <p className="mt-1.5 text-xs font-semibold text-muted">{percent(diff / previous)}</p>
+          )}
         </div>
-        <strong className={`metric ${comparable && diff < 0 ? "text-emerald-700" : ""}`}>{comparable ? delta : "—"}</strong>
-        <p className="section-note">
-          {comparable ? (
-            <>
-              {previous > 0 && <span className="mr-1 font-bold text-ink">{percent(diff / previous)}</span>}
-              {range.from === range.to ? dayLabel(range.from) : `${dayLabel(range.from)}–${dayLabel(range.to)}`} 기준
-            </>
-          ) : "비교할 지난달 기간이 없어요."}
-        </p>
-      </section>
-      <section className="panel">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-muted">거래 건수</h2>
-          <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-accent"><ReceiptText size={15} /></span>
+        <div className="sm:pl-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-muted">거래 건수</h2>
+            <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-accent"><ReceiptText size={15} /></span>
+          </div>
+          <strong className="metric">{number(data.total)}건</strong>
+          {estimatedCount > 0 && (
+            <p className="mt-1.5 text-xs text-muted">잠정 {number(estimatedCount)}건</p>
+          )}
         </div>
-        <strong className="metric">{number(data.total)}건</strong>
-        <p className="section-note">{estimatedCount ? `순지출 잠정 거래 ${number(estimatedCount)}건 포함` : "선택한 달의 모든 거래"}</p>
-      </section>
-    </div>
+      </div>
+    </section>
   )
 }
 
@@ -188,13 +188,8 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="page-title">{title}</h1>
-          <p className="mt-2 text-sm leading-6 text-muted">
-            {groupId ? "그룹 구성원이 공유한 카드 거래를 모아봤어요." : "카드 거래를 모아 월별 지출을 확인하세요."}
-          </p>
-        </div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+        <h1 className="page-title">{title}</h1>
         <div className="flex flex-wrap items-center gap-2">
           <MonthStepper month={month} currentMonth={today.slice(0, 7)} onChange={(next) => {
             setMonth(next)
@@ -246,10 +241,7 @@ export default function LedgerPage({ groupId, groupName, onAccessLost }) {
             <>
               {needsCards && (
                 <section className="panel flex flex-wrap items-center justify-between gap-3 border-blue-100 bg-accent-soft">
-                  <div>
-                    <h2 className="section-title">첫 카드를 등록해 보세요</h2>
-                    <p className="section-note">카드사를 연결하고 카드를 등록하면 거래가 자동으로 들어와요.</p>
-                  </div>
+                  <h2 className="section-title">등록된 카드가 없어요</h2>
                   <a href="#cards" className="button button-primary"><CreditCard size={16} /> 카드 연결하러 가기</a>
                 </section>
               )}

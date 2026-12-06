@@ -53,10 +53,7 @@ export default function AuthPage({ onSignIn }) {
         </div>
         <div className="w-full max-w-sm">
           <h1 className="page-title" id="auth-title">{creating ? "회원가입" : "로그인"}</h1>
-          <p className="mt-2 text-sm leading-6 text-muted">
-            {creating ? "내 카드와 그룹 가계부를 한곳에서 관리해 보세요." : "이메일로 Cardy 가계부에 로그인하세요."}
-          </p>
-          <form className="mt-8 space-y-4" onSubmit={submit}>
+          <form className="mt-7 space-y-4" onSubmit={submit}>
             {creating && (
               <label className="field">
                 이름 <span className="font-normal text-muted">(선택)</span>

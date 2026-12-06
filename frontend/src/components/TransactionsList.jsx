@@ -146,7 +146,7 @@ export default function TransactionsList({
       )}
       {data?.transactions.length > 0 && (
         <>
-          <p className="mt-4 text-xs font-medium text-muted">거래 {number(data.total)}건 · 금액은 순지출 기준</p>
+          <p className="mt-4 text-xs font-medium text-muted">{number(data.total)}건</p>
           <div className="mt-2 hidden grid-cols-[78px_minmax(0,1fr)_minmax(0,0.72fr)_minmax(90px,0.72fr)_minmax(160px,1fr)]
             gap-3 rounded-lg bg-surface px-3 py-2.5 text-xs font-semibold text-muted lg:grid" aria-hidden="true">
             <span>날짜</span><span>가맹점</span><span>카드</span><span className="text-right">금액</span><span>분류</span>

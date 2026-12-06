@@ -21,7 +21,6 @@ export default function CategoryPieChart({ totals, categories, currency }) {
   return (
     <section className="panel" aria-labelledby="categories-title">
       <h2 className="section-title" id="categories-title">대분류별 지출</h2>
-      <p className="section-note">순지출이 있는 대분류의 비중이에요.</p>
       {positive.length ? (
         <>
           <div className="relative mx-auto mt-1 h-44 w-full max-w-[240px]">
@@ -36,7 +35,7 @@ export default function CategoryPieChart({ totals, categories, currency }) {
               </PieChart>
             </ResponsiveContainer>
             <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
-              <p className="text-[11px] font-medium text-muted">양수 순지출 합계</p>
+              <p className="text-[11px] font-medium text-muted">합계</p>
               <p className="mt-1 text-sm font-extrabold">{money(total, currency)}</p>
             </div>
           </div>
@@ -56,7 +55,7 @@ export default function CategoryPieChart({ totals, categories, currency }) {
       ) : <p className="grid min-h-[185px] place-items-center text-center text-sm text-muted">표시할 대분류 순지출이 없어요.</p>}
       {refunds.length > 0 && (
         <div className="mt-4 border-t border-line pt-3">
-          <h3 className="text-xs font-semibold">지출보다 환불이 많은 대분류</h3>
+          <h3 className="text-xs font-semibold">환불 순액</h3>
           <ul className="mt-2 space-y-1.5 text-xs">
             {refunds.map(({ key, name, value }) => (
               <li className="flex justify-between gap-2" key={key ?? "unclassified"}>

@@ -11,7 +11,6 @@ export default function SpendingCalendar({ month, days, today, currency, selecte
       <h2 className="section-title flex items-center gap-2" id="calendar-title">
         <CalendarDays size={17} className="text-accent" /> 지출 달력
       </h2>
-      <p className="section-note">날짜를 선택하면 그날의 거래를 볼 수 있어요.</p>
       <div className="mt-4 grid grid-cols-7 gap-1 sm:gap-1.5">
         {weekdays.map((day, index) => (
           <div className={`py-1 text-center text-xs font-semibold ${index === 0 ? "text-rose-700" : "text-muted"}`}

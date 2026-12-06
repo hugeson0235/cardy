@@ -85,11 +85,8 @@ export default function CardsPage() {
 
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="page-title">카드 관리</h1>
-          <p className="mt-2 text-sm leading-6 text-muted">카드사를 연결하고 가계부에 가져올 카드를 선택하세요.</p>
-        </div>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+        <h1 className="page-title">카드 관리</h1>
         <button type="button" className="button" disabled={Boolean(busy) || !canRefresh} onClick={refresh}>
           <RefreshCw size={15} className={busy === "refresh" ? "animate-spin motion-reduce:animate-none" : ""} />
           {busy === "refresh" ? "갱신 중…" : "거래 갱신"}
@@ -107,8 +104,10 @@ export default function CardsPage() {
       {overview && (
         <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(280px,0.85fr)_minmax(0,1.15fr)]">
           <section className="panel self-start">
-            <h2 className="section-title flex items-center gap-2"><Link2 size={17} className="text-accent" /> 카드사 연결</h2>
-            {overview.mode === "mock" && <p className="section-note">체험 모드에서는 임의의 아이디와 비밀번호로 예시 거래를 확인할 수 있어요.</p>}
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="section-title flex items-center gap-2"><Link2 size={17} className="text-accent" /> 카드사 연결</h2>
+              {overview.mode === "mock" && <span className="tag">체험 모드</span>}
+            </div>
             <form className="mt-5 space-y-4" onSubmit={connect}>
               <label className="field">
                 카드사
@@ -128,13 +127,10 @@ export default function CardsPage() {
                   maxLength={1024} required />
               </label>
               {issuer && (
-                <div className="rounded-lg bg-accent-soft p-3 text-xs leading-relaxed">
-                  <a href={issuer.help_url} target="_blank" rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-bold text-blue-800 hover:underline">
-                    {issuer.name} 아이디·비밀번호 찾기 <ArrowUpRight size={13} />
-                  </a>
-                  {issuer.help_note && <p className="mt-1 text-muted">{issuer.help_note}</p>}
-                </div>
+                <a href={issuer.help_url} target="_blank" rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-800 hover:underline">
+                  {issuer.name} 아이디·비밀번호 찾기 <ArrowUpRight size={13} />
+                </a>
               )}
               <button className="button button-primary w-full" type="submit" disabled={Boolean(busy) || !issuer}>
                 {busy === "connect" ? "연결 중…" : "카드사 연결"}
@@ -174,11 +170,8 @@ export default function CardsPage() {
             </section>
 
             <section className="panel">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="section-title">보유 카드</h2>
-                  <p className="section-note">등록한 카드의 거래를 가계부에 자동으로 가져와요.</p>
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="section-title">보유 카드</h2>
                 {cards.some((card) => card.available && !card.registered) && (
                   <button className="button button-primary" type="button" disabled={Boolean(busy) || !cardIds.length}
                     onClick={() => run("register", () => registerCards(cardIds),

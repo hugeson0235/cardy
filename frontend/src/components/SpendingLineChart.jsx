@@ -10,11 +10,8 @@ export default function SpendingLineChart({ dashboard, currency }) {
 
   return (
     <section className="panel" aria-labelledby="trend-title">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="section-title" id="trend-title">누적 지출</h2>
-          <p className="section-note">날짜별 순지출 합계의 흐름을 비교해요.</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="section-title" id="trend-title">누적 지출</h2>
         <span className="tag">{currency === "KRW" ? "원화" : currency}</span>
       </div>
       {hasSpending ? (

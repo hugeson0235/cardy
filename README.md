@@ -2,7 +2,7 @@
 
 Cardy는 카드 거래를 모아 지출을 파악하고 그룹 가계부를 함께 보는 한국어 웹 가계부입니다.
 
-- **웹 UI**는 React·Vite·Tailwind CSS와 Recharts로 구성합니다. Notion·Linear 스타일의 사이드바에서 개인·그룹 가계부를 열고 **대시보드**와 **거래내역** 두 탭으로 월별 지출, 전월 비교, 달력과 거래를 확인합니다.
+- **웹 UI**는 React·TypeScript·Vite·Tailwind CSS로 만들고, 화면은 shadcn/ui 공식 블록(login-01, signup-01, dashboard-01과 Area·Bar·Pie 차트)을 바탕으로 구성합니다. 사이드바에서 내 가계부, 그룹 가계부, 카드 관리, 그룹 관리를 열고, 가계부에서는 요약 카드, 누적 지출과 전월 비교, 일별 지출, 분류별 비중, 거래 표로 월별 지출을 확인합니다. 라이트·다크 테마를 지원합니다.
 - **FastAPI와 SQLite**는 인증 4개, 카드 6개, 카테고리 2개, 대시보드 2개, 그룹 7개로 총 **21개 REST API**를 제공합니다. 웹 로그인은 HttpOnly 세션 쿠키를 사용합니다. 초대 코드로 그룹에 참여하면 과거 거래를 포함한 모든 카드 거래가 그룹에 공유됩니다.
 - **Streamable HTTP `/mcp`**는 같은 백엔드 기능을 한국어 MCP 도구 21개로 제공합니다. Builder는 서버 API 키로 연결하고, 도구 호출에는 가입 또는 로그인에서 발급받은 사용자별 `session_token`을 사용합니다. [Be My Agent 연결 가이드](docs/be-myagent-guide.md) · [MCP 전송 규격](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
 

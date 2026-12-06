@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/message-scroller"
 import { Spinner } from "@/components/ui/spinner"
 import { ReplyText } from "./reply-text"
-import type { ChatMessage } from "./use-chat"
+import type { ChatMessage } from "@/hooks/use-chat"
 
 function CopyReply({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
@@ -33,16 +33,18 @@ function CopyReply({ text }: { text: string }) {
   </Button>
 }
 
-export function ChatThread({ messages, pending, error, onRetry }: {
+export function ChatThread({ messages, pending, error, fullscreen = false, onRetry }: {
   messages: ChatMessage[]
   pending: boolean
   error?: string
+  fullscreen?: boolean
   onRetry: () => void
 }) {
   return <MessageScrollerProvider autoScroll>
     <MessageScroller>
       <MessageScrollerViewport aria-label="대화 내역">
-        <MessageScrollerContent aria-live="polite" aria-busy={pending} className="gap-4 p-4">
+        <MessageScrollerContent aria-live="polite" aria-busy={pending}
+          className={fullscreen ? "mx-auto w-full max-w-3xl gap-4 px-4 py-6 md:px-6" : "gap-4 p-4"}>
           {messages.map(msg => <MessageScrollerItem key={msg.id} messageId={msg.id} scrollAnchor={msg.role === "user"}>
             {msg.role === "user"
               ? <Message align="end"><MessageContent><Bubble align="end" variant="muted">

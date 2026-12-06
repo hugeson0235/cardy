@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Spinner } from "@/components/ui/spinner"
 import { useAuth } from "@/hooks/use-auth"
+import { ChatProvider } from "@/hooks/use-chat"
 import { GroupsProvider } from "@/hooks/use-groups"
 import { navigate, useRoute } from "@/lib/router"
 import { LedgerSkeleton } from "@/components/ledger/ledger-states"
@@ -12,6 +13,7 @@ import { LoadingSections } from "@/components/loading-sections"
 
 const LoginForm = lazy(() => import("@/components/login-form").then(m => ({ default: m.LoginForm })))
 const CardyChat = lazy(() => import("@/components/chat/cardy-chat"))
+const ChatPage = lazy(() => import("@/pages/chat-page").then(m => ({ default: m.ChatPage })))
 const SignupForm = lazy(() => import("@/components/signup-form").then(m => ({ default: m.SignupForm })))
 const CardsPage = lazy(() => import("@/pages/cards-page").then(m => ({ default: m.CardsPage })))
 const GroupDetailPage = lazy(() => import("@/pages/group-detail-page").then(m => ({ default: m.GroupDetailPage })))
@@ -49,6 +51,7 @@ export function App() {
   let page
   if (!window.location.hash) return <Redirect to="/" />
   if (path === "/") page = <LedgerPage onCurrentMonth={setCurrentMonth} />
+  else if (path === "/chat") page = <ChatPage currentMonth={currentMonth} />
   else if (path === "/cards") page = <CardsPage />
   else if (path === "/groups") page = <GroupsPage />
   else if (params.id && path.endsWith("/ledger")) page = <LedgerPage groupId={id} onCurrentMonth={setCurrentMonth} />
@@ -57,20 +60,24 @@ export function App() {
 
   return (
     <GroupsProvider key={user.id}>
-      <SidebarProvider style={{
-        "--sidebar-width": "calc(var(--spacing) * 72)",
-        "--header-height": "calc(var(--spacing) * 12)",
-      } as CSSProperties}>
-        <AppSidebar variant="inset" />
-        <SidebarInset className="min-w-0">
-          <Suspense fallback={<div className="@container/main py-4 md:py-6">
-            {path === "/" || path.endsWith("/ledger") ? <LedgerSkeleton /> : <LoadingSections count={path === "/groups" || path === "/cards" ? 3 : 4} />}
-          </div>}>
-            {page}
-          </Suspense>
-        </SidebarInset>
-        <Suspense fallback={null}><CardyChat key={user.id} currentMonth={currentMonth} /></Suspense>
-      </SidebarProvider>
+      <ChatProvider>
+        <SidebarProvider style={{
+          "--sidebar-width": "calc(var(--spacing) * 72)",
+          "--header-height": "calc(var(--spacing) * 12)",
+        } as CSSProperties}>
+          <AppSidebar variant="inset" />
+          <SidebarInset className="min-w-0">
+            <Suspense fallback={path === "/chat"
+              ? <div className="grid min-h-svh place-items-center"><Spinner aria-label="불러오는 중" /></div>
+              : <div className="@container/main py-4 md:py-6">
+                {path === "/" || path.endsWith("/ledger") ? <LedgerSkeleton /> : <LoadingSections count={path === "/groups" || path === "/cards" ? 3 : 4} />}
+              </div>}>
+              {page}
+            </Suspense>
+          </SidebarInset>
+          <Suspense fallback={null}><CardyChat currentMonth={currentMonth} /></Suspense>
+        </SidebarProvider>
+      </ChatProvider>
     </GroupsProvider>
   )
 }

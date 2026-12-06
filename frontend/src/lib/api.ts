@@ -58,6 +58,7 @@ export interface DashboardQuery {
   q?: string
   major_id?: string
   minor_id?: string
+  member_id?: number
   card_id?: number
   date?: string
   limit?: number

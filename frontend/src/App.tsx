@@ -62,7 +62,7 @@ export function App() {
         <AppSidebar variant="inset" />
         <SidebarInset className="min-w-0">
           <Suspense fallback={<div className="@container/main py-4 md:py-6">
-            {path === "/" || path.endsWith("/ledger") ? <LedgerSkeleton /> : <LoadingSections count={path === "/groups" ? 3 : 4} />}
+            {path === "/" || path.endsWith("/ledger") ? <LedgerSkeleton /> : <LoadingSections count={path === "/groups" || path === "/cards" ? 3 : 4} />}
           </div>}>
             {page}
           </Suspense>

@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { CircleCheck, Clock3, CreditCard, Plus, RefreshCw, Unplug } from "lucide-react"
+import { Clock3, CreditCard, Plus, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 import { LoadingSections } from "@/components/loading-sections"
 import { SiteHeader } from "@/components/site-header"
@@ -79,20 +79,18 @@ export function CardsPage() {
   const tabs = [{ value: "cards", label: "카드", count: data?.cards.length ?? 0 }, { value: "connections", label: "카드사 연결", count: data?.connections.length ?? 0 }]
   const tableProps = { tab, tabs, onTab: setTab, actions: connect, empty: <EmptyList title="카드사를 연결하면 카드가 여기에 나와요">{connect}</EmptyList> }
   const available = data?.cards.filter((card) => card.available).length ?? 0
-  const attention = data?.connections.filter((c) => ["retry", "reauth", "unavailable"].includes(c.sync_status)).length ?? 0
   const modes = { mock: "모의 모드", sandbox: "샌드박스", demo: "데모", live: "실제 연결" }
   return <>
     <SiteHeader title="카드 관리">{!!data?.connections.length && <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void sync()}>
       {busy === "all" ? <Spinner /> : <RefreshCw />}전체 새로고침</Button>}</SiteHeader>
     <PageBody>
       {error && <LoadError error={error} retry={reload} />}
-      {!data && !error && <LoadingSections />}
+      {!data && !error && <LoadingSections count={3} />}
       {data && <>
         <SectionCards cards={[
           { label: "연결된 카드사", value: data.connections.length + "곳", badge: modes[data.mode], caption: "카드사 계정 연결", detail: data.connections.length ? data.connections.map((c) => c.issuer_name).join(" · ") : "먼저 카드사를 연결해 주세요." },
           { label: "등록된 카드", value: data.cards.filter((c) => c.registered).length + "장", badge: <CreditCard />, caption: "조회 가능한 카드 " + available + "장 중", detail: "등록한 카드의 거래를 가져와요." },
           { label: "마지막 동기화", value: data.last_sync_at ? formatDate(data.last_sync_at) : "아직 없음", badge: <Clock3 />, caption: data.last_sync_at ? formatDateTime(data.last_sync_at) : "동기화 기록이 없어요", detail: "카드 거래를 마지막으로 가져온 시간이에요." },
-          { label: "확인이 필요한 연결", value: attention + "곳", badge: attention ? <Unplug /> : <CircleCheck />, caption: attention ? "연결 상태를 확인해 주세요" : "확인할 연결이 없어요", detail: attention ? "카드사 연결에서 새로고침하거나 다시 연결해 주세요." : "오류가 생기면 카드사 연결에서 확인할 수 있어요." },
         ]} />
         {tab === "cards" ? <ManagementTable {...tableProps} data={data.cards} columns={cardColumns} getId={(card) => String(card.id)} />
           : <ManagementTable {...tableProps} data={data.connections} columns={connectionColumns} getId={(c) => c.issuer} />}

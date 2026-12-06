@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ApiError, updateTransactionCategory, type Category, type DashboardResponse, type Transaction } from "@/lib/api"
+import { ApiError, updateTransactionCategory, type Category, type DashboardResponse, type Transaction, type UpdateCategoryResponse } from "@/lib/api"
 import { formatDate, formatMoney, formatTime } from "@/lib/format"
 import { isGroup, number } from "./ledger-data"
 import { CategoryEditing, CategorySelect, StatusBadges, TableCellViewer } from "./transaction-details"
@@ -24,15 +24,16 @@ const columns = helper.columns([
   helper.accessor("merchant", { header: "가맹점", enableHiding: false, cell: ({ row }) => <TableCellViewer item={row.original} /> }),
   helper.accessor("card_name", { header: "카드" }),
   helper.accessor("owner_name", { header: "구성원" }),
-  helper.accessor("major_id", { header: "분류", cell: ({ row }) => <CategorySelect item={row.original} /> }),
+  helper.accessor("major_id", { header: "대분류", cell: ({ row }) => <CategorySelect item={row.original} level="major" /> }),
+  helper.accessor("minor_id", { header: "소분류", cell: ({ row }) => <CategorySelect item={row.original} level="minor" /> }),
   helper.accessor("status", { header: "상태", cell: ({ row }) => <StatusBadges item={row.original} /> }),
   helper.accessor("net_minor", { header: "금액", cell: ({ row }) => <span className="font-medium tabular-nums">{formatMoney(row.original.net_minor, row.original.currency)}</span> }),
 ])
 const personalColumns = columns.filter(column => !("accessorKey" in column) || column.accessorKey !== "owner_name")
 
-export function DataTable({ overview, result, categories, pagination, onPagination, reload, controls, busy }: {
+export function DataTable({ overview, result, categories, pagination, onPagination, onCategorySaved, controls, busy }: {
   overview: DashboardResponse; result: DashboardResponse; categories: Category[]
-  pagination: PaginationState; onPagination: OnChangeFn<PaginationState>; reload: () => void
+  pagination: PaginationState; onPagination: OnChangeFn<PaginationState>; onCategorySaved: (saved: UpdateCategoryResponse) => void
   controls: FilterControls; busy: boolean
 }) {
   const [visibility, setVisibility] = useState<ColumnVisibilityState>({})
@@ -51,9 +52,9 @@ export function DataTable({ overview, result, categories, pagination, onPaginati
   async function save(id: number, major: string | null, minor: string | null) {
     setSaving(old => new Set(old).add(id))
     try {
-      await updateTransactionCategory(id, major, minor)
+      const saved = await updateTransactionCategory(id, major, minor)
+      onCategorySaved(saved)
       toast.success("분류를 바꿨어요")
-      reload()
     } catch (error) {
       toast.error(error instanceof ApiError ? error.detail : "분류를 바꾸지 못했어요.")
     } finally {
@@ -80,7 +81,7 @@ export function DataTable({ overview, result, categories, pagination, onPaginati
         </DropdownMenu>
       </div>
       <TabsContent value={tab} className="relative flex min-w-0 flex-col gap-4 px-4 lg:px-6" aria-busy={busy}>
-        <TableFilters {...controls} result={result} cards={overview.cards} categories={categories} />
+        <TableFilters {...controls} result={result} overview={overview} categories={categories} />
         <div className="min-w-0 overflow-hidden rounded-lg border">
           <Table aria-label="거래 내역">
             <TableHeader className="sticky top-0 z-10 bg-muted">{table.getHeaderGroups().map(group =>

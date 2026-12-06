@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import {
-  ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChartNoAxesCombined, ChevronLeft, ChevronRight,
-  CreditCard, ReceiptText, RefreshCw, Users, Wallet,
+  ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChevronLeft, ChevronRight, CreditCard, RefreshCw, Users,
 } from "lucide-react"
 import { getCards, getCategories, getGroupDashboard, getPersonalDashboard, refreshCards } from "../api.js"
-import { money, monthLabel, netTotal, number, percent, primaryCurrency, shiftMonth, todayInSeoul } from "../format.js"
+import {
+  dayLabel, dayNumber, money, monthLabel, netTotal, number, percent, primaryCurrency, shiftMonth, todayInSeoul,
+} from "../format.js"
 import SpendingCalendar from "../components/SpendingCalendar.jsx"
 import TransactionsList from "../components/TransactionsList.jsx"
 
@@ -26,51 +27,90 @@ function MonthStepper({ month, currentMonth, onChange }) {
 function Metrics({ data, currency }) {
   const current = netTotal(data.totals, currency)
   const previous = netTotal(data.previous_totals, currency)
-  const comparable = Boolean(data.comparison_period.from)
+  const { from: comparisonFrom, to: comparisonTo } = data.comparison_period
+  const comparable = Boolean(comparisonFrom && comparisonTo)
   const diff = current - previous
   const delta = diff > 0 ? `+${money(diff, currency)}` : money(diff, currency)
-  const Direction = diff > 0 ? ArrowUpRight : diff < 0 ? ArrowDownRight : null
+  const rate = previous > 0 ? percent(diff / previous).replace(/^-/, "") : ""
+  const Direction = diff > 0 ? ArrowUpRight : ArrowDownRight
+  const trendColor = diff > 0 ? "bg-rose-50 text-rose-700"
+    : diff < 0 ? "bg-emerald-50 text-emerald-700" : "bg-surface text-muted"
   const otherTotals = data.totals.filter((row) => row.currency !== currency)
   const estimatedCount = data.totals.reduce((sum, { estimated_count }) => sum + estimated_count, 0)
+  const { from, to } = data.period
+  const elapsedDays = from && to && current > 0
+    ? (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1
+    : 0
+  const dailyAverage = elapsedDays > 0 ? money(Math.round(current / elapsedDays), currency) : "—"
+  const barMax = Math.max(current, previous, 0)
 
   return (
-    <section className="panel" aria-label="월별 요약">
-      <div className="grid gap-5 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-line">
-        <div className="sm:pr-6">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-muted">이번 달 총지출</h2>
-            <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-accent"><Wallet size={15} /></span>
+    <section className="panel @container rounded-2xl border-slate-200/90 bg-linear-to-br from-blue-50/65 via-white via-55% to-white shadow-xs"
+      aria-label="월별 요약">
+      <div className="grid items-center gap-4 @min-[40rem]:grid-cols-[minmax(0,1fr)_minmax(15rem,auto)] @min-[40rem]:gap-x-8">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-muted">이번 달 총지출</h2>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <strong className="min-w-0 text-[clamp(1.9rem,3.4vw,2.6rem)] leading-none font-extrabold tracking-tight break-words tabular-nums">
+              {money(current, currency)}
+            </strong>
+            {comparable && (
+              <span className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-xs leading-4 font-semibold tabular-nums ${trendColor}`}>
+                {diff === 0 ? "전월 동일" : (
+                  <>
+                    <Direction size={14} className="shrink-0" aria-hidden="true" />
+                    <span>
+                      <span className="sr-only">전월 대비 </span>
+                      {rate ? `${rate} · ${delta}` : delta}
+                    </span>
+                  </>
+                )}
+              </span>
+            )}
           </div>
-          <strong className="metric">{money(current, currency)}</strong>
           {otherTotals.length > 0 && (
-            <p className="mt-1.5 text-xs text-muted">
-              {otherTotals.map((row) => money(row.net_minor, row.currency)).join(" · ")}
-            </p>
+            <ul className="mt-2.5 flex flex-wrap gap-1.5">
+              {otherTotals.map((row) => (
+                <li key={row.currency} className="tag bg-white px-2 ring-1 ring-line ring-inset">
+                  {money(row.net_minor, row.currency)}
+                </li>
+              ))}
+            </ul>
           )}
         </div>
-        <div className="sm:px-6">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-muted">전월 대비</h2>
-            <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-accent">
-              {comparable && Direction ? <Direction size={16} /> : <ChartNoAxesCombined size={15} />}
+        <dl className="grid grid-cols-2 divide-x divide-line/80 rounded-xl border border-slate-200/80 bg-slate-50/70">
+          <div className="min-w-0 px-3 py-2.5 sm:px-4">
+            <dt className="text-xs font-semibold text-muted">거래 건수</dt>
+            <dd className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-bold sm:text-base">
+              <span>{number(data.total)}건</span>
+              {estimatedCount > 0 && <span className="tag bg-white leading-4 ring-1 ring-line ring-inset">잠정 {number(estimatedCount)}건</span>}
+            </dd>
+          </div>
+          <div className="min-w-0 px-3 py-2.5 sm:px-4">
+            <dt className="text-xs font-semibold text-muted">일평균 지출</dt>
+            <dd className="mt-1 text-sm font-bold break-words sm:text-base">{dailyAverage}</dd>
+          </div>
+        </dl>
+      </div>
+      {comparable && barMax > 0 && (
+        <div className="mt-5 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-t border-line/80 pt-4 text-xs tabular-nums sm:gap-x-4">
+          <span className="font-semibold">이번 달</span>
+          <div className="h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+            <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(current, 0) / barMax * 100}%` }} />
+          </div>
+          <span className="text-right font-bold">{money(current, currency)}</span>
+          <div className="flex flex-col items-start gap-0.5 @min-[30rem]:flex-row @min-[30rem]:items-center @min-[30rem]:gap-2">
+            <span className="font-semibold text-muted">지난달</span>
+            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] leading-4 font-medium whitespace-nowrap text-muted">
+              {dayLabel(comparisonFrom)}{comparisonFrom !== comparisonTo && `–${dayNumber(comparisonTo)}일`}
             </span>
           </div>
-          <strong className={`metric ${comparable && diff < 0 ? "text-emerald-700" : ""}`}>{comparable ? delta : "—"}</strong>
-          {comparable && previous > 0 && (
-            <p className="mt-1.5 text-xs font-semibold text-muted">{percent(diff / previous)}</p>
-          )}
-        </div>
-        <div className="sm:pl-6">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-muted">거래 건수</h2>
-            <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-accent"><ReceiptText size={15} /></span>
+          <div className="h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+            <div className="h-full rounded-full bg-[#cbd5e1]" style={{ width: `${Math.max(previous, 0) / barMax * 100}%` }} />
           </div>
-          <strong className="metric">{number(data.total)}건</strong>
-          {estimatedCount > 0 && (
-            <p className="mt-1.5 text-xs text-muted">잠정 {number(estimatedCount)}건</p>
-          )}
+          <span className="text-right font-semibold text-muted">{money(previous, currency)}</span>
         </div>
-      </div>
+      )}
     </section>
   )
 }

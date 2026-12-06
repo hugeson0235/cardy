@@ -140,16 +140,12 @@ function Workspace({ user, onSignOut }) {
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="workspace-header">
-          <button className="icon-button md:hidden" type="button" aria-label="메뉴 열기"
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-white px-3 md:hidden">
+          <button className="icon-button" type="button" aria-label="메뉴 열기"
             aria-expanded={drawer} aria-controls="workspace-sidebar" onClick={() => setDrawer(true)}>
-            <Menu size={20} />
+            <Menu size={20} aria-hidden="true" />
           </button>
-          <div className="min-w-0 truncate text-[13px] text-muted">
-            <span>Cardy</span>
-            <span className="mx-2.5 text-slate-300" aria-hidden="true">/</span>
-            <span className="font-medium text-ink">{title}</span>
-          </div>
+          <span className="min-w-0 truncate text-sm font-semibold">{title}</span>
         </header>
         {section === "ledger" || section === "group" ? (
           <main className="ledger-snap" id="main-content" tabIndex={-1}>

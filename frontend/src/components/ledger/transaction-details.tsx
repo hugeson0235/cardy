@@ -2,7 +2,7 @@ import { createContext, useContext, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Separator } from "@/components/ui/separator"
 import { useAuth } from "@/hooks/use-auth"
@@ -32,28 +32,28 @@ export function StatusBadges({ item }: { item: Transaction }) {
     : <span className="text-muted-foreground">승인</span>
 }
 
-export function CategorySelect({ item }: { item: Transaction }) {
+export function CategorySelect({ item, level }: { item: Transaction; level: "major" | "minor" }) {
   const editing = useContext(CategoryEditing)!
   const { user } = useAuth()
   const [open, setOpen] = useState(false)
   const locked = item.owner_id != null && item.owner_id !== user?.id
   const major = editing.categories.find(category => category.id === item.major_id)
-  const minor = major?.minors.find(category => category.id === item.minor_id)
-  const label = minor ? major?.name + " · " + minor.name : major?.name ?? "분류 없음"
+  const isMajor = level === "major"
+  const options = isMajor ? editing.categories : major?.minors ?? []
+  const id = isMajor ? item.major_id : item.minor_id
+  const empty = isMajor ? "미분류" : "소분류 없음"
   const trigger = (
-    <Select open={open} onOpenChange={setOpen} disabled={locked || editing.saving.has(item.id)}
-      value={JSON.stringify([item.major_id, item.minor_id])} onValueChange={value => {
-        const [majorId, minorId] = JSON.parse(value) as [string | null, string | null]
-        editing.save(item.id, majorId, minorId)
+    <Select open={open} onOpenChange={setOpen} disabled={locked || editing.saving.has(item.id) || (!isMajor && !major)}
+      value={id ?? "none"} onValueChange={value => {
+        const next = value === "none" ? null : value
+        editing.save(item.id, isMajor ? next : item.major_id, isMajor ? null : next)
       }}>
-      <SelectTrigger size="sm" className="max-w-48" aria-label={item.merchant + " 분류"}><SelectValue>{label}</SelectValue></SelectTrigger>
+      <SelectTrigger size="sm" className="max-w-48" aria-label={item.merchant + (isMajor ? " 대분류" : " 소분류")}>
+        <SelectValue>{options.find(option => option.id === id)?.name ?? empty}</SelectValue>
+      </SelectTrigger>
       {open && <SelectContent position="popper" align="start" className="max-h-72">
-        <SelectItem value="[null,null]">분류 없음</SelectItem>
-        {editing.categories.map(category => <SelectGroup key={category.id}>
-          <SelectLabel>{category.name}</SelectLabel>
-          <SelectItem value={JSON.stringify([category.id, null])}>{category.name}</SelectItem>
-          {category.minors.map(sub => <SelectItem key={sub.id} value={JSON.stringify([category.id, sub.id])}>{category.name} · {sub.name}</SelectItem>)}
-        </SelectGroup>)}
+        <SelectItem value="none">{empty}</SelectItem>
+        {options.map(option => <SelectItem key={option.id} value={option.id}>{option.name}</SelectItem>)}
       </SelectContent>}
     </Select>
   )
@@ -85,7 +85,8 @@ export function TableCellViewer({ item }: { item: Transaction }) {
         </dl>
         <Separator />
         <dl className="grid gap-3">
-          <Detail label="분류" value={<CategorySelect item={item} />} />
+          <Detail label="대분류" value={<CategorySelect item={item} level="major" />} />
+          <Detail label="소분류" value={<CategorySelect item={item} level="minor" />} />
           <Detail label="분류 출처" value={sources[item.category_source]} /><Detail label="분류 상태" value={states[item.category_state]} />
         </dl>
       </div>

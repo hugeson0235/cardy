@@ -49,12 +49,24 @@ class DashboardQuery(BaseModel):
         return value
 
 
-def _validated_query(month, q, major_id, minor_id, card_id, date_filter, limit, offset) -> DashboardQuery:
+class GroupDashboardQuery(DashboardQuery):
+    member_id: int | None = Field(
+        default=None, ge=1, le=2**63 - 1,
+        description="가계부 응답의 members에 표시된 구성원 ID. 생략하면 모든 구성원의 거래를 조회합니다.",
+    )
+
+
+def _validated_query(
+    month, q, major_id, minor_id, card_id, date_filter, limit, offset, member_id=None,
+) -> DashboardQuery:
+    fields = dict(
+        month=month, q=q, major_id=major_id, minor_id=minor_id, card_id=card_id,
+        date=date_filter, limit=limit, offset=offset,
+    )
     try:
-        return DashboardQuery(
-            month=month, q=q, major_id=major_id, minor_id=minor_id, card_id=card_id,
-            date=date_filter, limit=limit, offset=offset,
-        )
+        if member_id is None:
+            return DashboardQuery(**fields)
+        return GroupDashboardQuery(**fields, member_id=member_id)
     except ValidationError:
         raise HTTPException(422, "조회 조건을 확인해 주세요.") from None
 
@@ -124,6 +136,10 @@ def _query_rows(
     if query.card_id is not None:
         conditions.append("t.card_id = ?")
         params.append(query.card_id)
+    member_id = getattr(query, "member_id", None)
+    if group_id is not None and member_id is not None:
+        conditions.append("t.user_id = ?")
+        params.append(member_id)
 
     return connection.execute(
         f"""SELECT t.id, t.occurred_on, t.occurred_at, t.merchant, t.currency,
@@ -281,8 +297,9 @@ def get_personal_dashboard(
 def get_group_dashboard(
     db: Database, mode: str, user_id: int, group_id: int, today: date, *,
     month=None, q="", major_id=None, minor_id=None, card_id=None, date_filter=None, limit=100, offset=0,
+    member_id=None,
 ) -> dict:
-    query = _validated_query(month, q, major_id, minor_id, card_id, date_filter, limit, offset)
+    query = _validated_query(month, q, major_id, minor_id, card_id, date_filter, limit, offset, member_id)
     return _dashboard(db, mode, user_id, today, query, group_id)
 
 
@@ -297,7 +314,7 @@ def personal_dashboard(
 
 @router.get("/groups/{group_id}")
 def group_dashboard(
-    group_id: RecordId, request: Request, query: Annotated[DashboardQuery, Query()],
+    group_id: RecordId, request: Request, query: Annotated[GroupDashboardQuery, Query()],
     user: dict = Depends(require_user),
 ) -> dict:
     state = request.app.state

@@ -1,22 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import { CalendarDays, ChevronLeft, ChevronRight, CreditCard, RefreshCw, Users } from "lucide-react"
 import { toast } from "sonner"
 import { SiteHeader } from "@/components/site-header"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
+import { Skeleton } from "@/components/ui/skeleton"
 import { SectionCards } from "@/components/ledger/section-cards"
 import { ChartAreaInteractive } from "@/components/ledger/chart-area-interactive"
-import { ChartBarInteractive } from "@/components/ledger/chart-bar-interactive"
 import { ChartPieDonutText } from "@/components/ledger/chart-pie-donut-text"
 import { DataTable } from "@/components/ledger/data-table"
 import { PageError } from "@/components/page-error"
 import { LedgerSkeleton } from "@/components/ledger/ledger-states"
 import { dailySeries, emptyFilters, isGroup, loadCategories, type Filters } from "@/components/ledger/ledger-data"
 import { useGroups } from "@/hooks/use-groups"
-import { ApiError, getCards, getGroupDashboard, getPersonalDashboard, refreshCards, type DashboardQuery, type DashboardResponse } from "@/lib/api"
+import { ApiError, getCards, getGroupDashboard, getPersonalDashboard, refreshCards, type DashboardQuery, type DashboardResponse, type UpdateCategoryResponse } from "@/lib/api"
 import { formatMonth, formatRefreshResult, shiftMonth } from "@/lib/format"
 import { Link, setQuery, useRoute } from "@/lib/router"
+
+const DailyCalendar = lazy(() => import("@/components/ledger/daily-calendar").then(m => ({ default: m.DailyCalendar })))
 
 function useRequest<T>(fetchData: () => Promise<T>, version: number) {
   const [data, setData] = useState<T>()
@@ -33,7 +35,7 @@ function useRequest<T>(fetchData: () => Promise<T>, version: number) {
     }).finally(() => { if (current) setBusy(false) })
     return () => { current = false }
   }, [fetchData, version])
-  return { data, error, busy }
+  return { data, setData, error, busy }
 }
 
 export function LedgerPage({ groupId }: { groupId?: number }) {
@@ -59,7 +61,7 @@ function Ledger({ groupId }: { groupId?: number }) {
   useEffect(() => { if (rawMonth !== null && !month) setQuery({ month: null }, { replace: true }) }, [rawMonth, month])
 
   const change = useCallback((patch: Partial<Filters>) => {
-    setFilters(old => ({ ...old, ...patch }))
+    setFilters(old => ({ ...old, minor: patch.major !== undefined ? "" : old.minor, ...patch }))
     if (patch.q !== undefined) setSearch(patch.q)
     setPagination(old => ({ ...old, pageIndex: 0 }))
   }, [])
@@ -73,11 +75,19 @@ function Ledger({ groupId }: { groupId?: number }) {
     groupId ? getGroupDashboard(groupId, query) : getPersonalDashboard(query), [groupId])
   const fetchOverview = useCallback(() => request({ month, limit: 1 }), [month, request])
   const fetchTable = useCallback(() => request({
-    month, q: filters.q, major_id: filters.major, card_id: filters.card ? Number(filters.card) : undefined,
+    month, q: filters.q, major_id: filters.major, minor_id: filters.minor,
+    member_id: groupId && filters.member ? Number(filters.member) : undefined,
+    card_id: filters.card ? Number(filters.card) : undefined,
     date: filters.date, limit: pagination.pageSize, offset: pagination.pageIndex * pagination.pageSize,
-  }), [month, request, filters, pagination])
+  }), [month, groupId, request, filters, pagination])
   const overviewRequest = useRequest(fetchOverview, version)
   const table = useRequest(fetchTable, version)
+  function categorySaved({ transaction_id, major_id, minor_id, category_source }: UpdateCategoryResponse) {
+    table.setData(current => current && ({
+      ...current, transactions: current.transactions.map(tx => tx.id === transaction_id ? { ...tx, major_id, minor_id, category_source } : tx),
+    }))
+    reload()
+  }
   const categoryRequest = useRequest(loadCategories, version)
   const overview = overviewRequest.data
   const categories = categoryRequest.data?.categories
@@ -96,7 +106,6 @@ function Ledger({ groupId }: { groupId?: number }) {
   const error = overviewRequest.error ?? table.error ?? categoryRequest.error
   const missing = groupId && error instanceof ApiError && [403, 404].includes(error.status)
   const goToMonth = (value: string) => setQuery({ month: value })
-  const chooseCategory = (id: string) => change({ major: filters.major === id ? "" : id })
 
   async function refresh() {
     setRefreshing(true)
@@ -121,7 +130,7 @@ function Ledger({ groupId }: { groupId?: number }) {
   if (missing) {
     content = <Empty><EmptyHeader><EmptyMedia variant="icon"><Users /></EmptyMedia><EmptyTitle>그룹을 찾을 수 없어요</EmptyTitle></EmptyHeader>
       <Button asChild><Link to="/groups">그룹 관리</Link></Button></Empty>
-  } else if (!overview || !table.data || !categories) {
+  } else if (!overview || !table.data || !categories || (month && (overview.month !== month || table.data.month !== month))) {
     content = error ? null : <LedgerSkeleton />
   } else if (overview.period.from === null) {
     content = <Empty><EmptyHeader><EmptyMedia variant="icon"><CalendarDays /></EmptyMedia><EmptyTitle>아직 오지 않은 달이에요</EmptyTitle></EmptyHeader>
@@ -134,11 +143,13 @@ function Ledger({ groupId }: { groupId?: number }) {
       <SectionCards overview={overview} />
       <div className="px-4 lg:px-6"><ChartAreaInteractive key={overview.month} days={days} empty={!overview.total} /></div>
       <div className="grid min-w-0 gap-4 px-4 lg:px-6 @5xl/main:grid-cols-2">
-        <ChartBarInteractive overview={overview} days={days} selected={filters.date} onSelect={date => change({ date: filters.date === date ? "" : date })} />
-        <ChartPieDonutText overview={overview} categories={categories} selected={filters.major} onSelect={chooseCategory} />
+        <Suspense fallback={<Skeleton className="min-h-96 rounded-xl" aria-label="일별 거래를 불러오는 중" />}>
+          <DailyCalendar overview={overview} selected={filters.date} onSelect={date => change({ date })} />
+        </Suspense>
+        <ChartPieDonutText overview={overview} categories={categories} filters={filters} change={change} />
       </div>
       <DataTable overview={overview} result={table.data} categories={categories} pagination={pagination} onPagination={setPagination}
-        reload={reload} busy={table.busy} controls={{ filters, change, search, onSearch: setSearch, clear: () => change(emptyFilters) }} />
+        onCategorySaved={categorySaved} busy={table.busy} controls={{ filters, change, search, onSearch: setSearch, clear: () => change(emptyFilters) }} />
     </>
   }
   return <>

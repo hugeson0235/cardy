@@ -33,14 +33,13 @@ export function dailySeries(overview: DashboardResponse) {
   let priorCumulative = 0
   return overview.daily.filter(day => overview.period.to && day.date <= overview.period.to).map(day => {
     const dayNumber = day.date.slice(-2)
-    const { net_minor: amount, count } = primaryTotal(day.totals)
-    cumulative += amount
+    cumulative += primaryTotal(day.totals).net_minor
     priorCumulative += previous.get(dayNumber) ?? 0
-    return { date: day.date, amount, count, current: cumulative, previous: previousEnd && dayNumber <= previousEnd ? priorCumulative : null }
+    return { date: day.date, current: cumulative, previous: previousEnd && dayNumber <= previousEnd ? priorCumulative : null }
   })
 }
 
 export type LedgerDay = ReturnType<typeof dailySeries>[number]
-export type Filters = { q: string; major: string; card: string; date: string }
-export const emptyFilters: Filters = { q: "", major: "", card: "", date: "" }
+export type Filters = { q: string; major: string; minor: string; member: string; card: string; date: string }
+export const emptyFilters: Filters = { q: "", major: "", minor: "", member: "", card: "", date: "" }
 

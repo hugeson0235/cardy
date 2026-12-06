@@ -44,15 +44,7 @@ class Settings:
     letsur_base_url: str = LETSUR_BASE_URL
     letsur_api_key: str = field(default="", repr=False)
     letsur_model: str = ""
-    mail_mode: str = "mailbox"
-    mail_from: str = "cardy@localhost.invalid"
-    mail_test_directory: str = ""
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_security: str = "starttls"
-    smtp_username: str = ""
-    smtp_password: str = field(default="", repr=False)
-    support_email: str = ""
+    mcp_api_key: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls):
@@ -60,7 +52,6 @@ class Settings:
         codef_mode = os.getenv("CODEF_MODE", "mock").strip().lower()
         public_origin = os.getenv("PUBLIC_ORIGIN", "").rstrip("/")
         secure = _flag("SESSION_COOKIE_SECURE", False)
-        default_mail_mode = "mailbox" if codef_mode == "mock" and not (public_origin or secure) else "disabled"
         return cls(
             db_path=Path(os.getenv("DATABASE_PATH", "data/ledger.sqlite3")),
             encryption_key=os.getenv("DATA_ENCRYPTION_KEY", ""),
@@ -77,15 +68,7 @@ class Settings:
             letsur_base_url=(os.getenv("LETSUR_BASE_URL", "").strip() or LETSUR_BASE_URL).rstrip("/"),
             letsur_api_key=os.getenv("LETSUR_API_KEY", "").strip(),
             letsur_model=os.getenv("LETSUR_MODEL", "").strip(),
-            mail_mode=os.getenv("MAIL_MODE", "").strip().lower() or default_mail_mode,
-            mail_from=os.getenv("MAIL_FROM", "cardy@localhost.invalid").strip(),
-            mail_test_directory=os.getenv("MAIL_TEST_DIRECTORY", "").strip(),
-            smtp_host=os.getenv("SMTP_HOST", "").strip(),
-            smtp_port=_number("SMTP_PORT", 587, 1, 65535),
-            smtp_security=os.getenv("SMTP_SECURITY", "starttls").strip().lower(),
-            smtp_username=os.getenv("SMTP_USERNAME", "").strip(),
-            smtp_password=os.getenv("SMTP_PASSWORD", ""),
-            support_email=(os.getenv("CARDY_SUPPORT_EMAIL", "").strip() or os.getenv("CARDNOTE_SUPPORT_EMAIL", "").strip()),
+            mcp_api_key=os.getenv("MCP_API_KEY", "").strip(),
         )
 
     def validate(self) -> None:
@@ -97,19 +80,6 @@ class Settings:
         if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None
                 or endpoint.query or endpoint.fragment):
             raise ValueError("LETSUR_BASE_URL must be an HTTPS URL without credentials, query or fragment")
-        if self.mail_mode not in {"disabled", "mailbox", "smtp"}:
-            raise ValueError("MAIL_MODE must be disabled, mailbox, or smtp")
-        if self.mail_mode == "smtp":
-            if self.smtp_security not in {"starttls", "ssl"}:
-                raise ValueError("SMTP_SECURITY must be starttls or ssl")
-            if not self.smtp_host or not self.mail_from or self.mail_from == "cardy@localhost.invalid":
-                raise ValueError("MAIL_FROM and SMTP_HOST are required for SMTP")
-            origin = urlsplit(self.public_origin)
-            if (origin.scheme not in {"http", "https"} or not origin.hostname or origin.username is not None
-                    or origin.path not in {"", "/"} or origin.query or origin.fragment):
-                raise ValueError("An absolute PUBLIC_ORIGIN without a path is required for SMTP links")
-            if bool(self.smtp_username) != bool(self.smtp_password):
-                raise ValueError("Set SMTP_USERNAME and SMTP_PASSWORD together")
 
     def cipher(self) -> Fernet:
         if self.encryption_key:

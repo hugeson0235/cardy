@@ -1,5 +1,6 @@
 from dataclasses import replace
 from http.cookies import SimpleCookie
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -9,7 +10,6 @@ from unittest.mock import patch
 from urllib.parse import urljoin
 
 from fastapi.testclient import TestClient
-from test_identity import mailbox_token
 
 from ledger.config import Settings
 from ledger.main import create_app
@@ -43,7 +43,11 @@ class AppSecurityTest(unittest.TestCase):
 
             response = client.post("/agent/api/auth/register", json=credentials, headers={"Origin": origin})
             self.assertEqual(response.status_code, 201)
-            self.assertEqual(SimpleCookie(response.headers["set-cookie"])["ledger_session"]["path"], "/agent")
+            cookie = SimpleCookie(response.headers["set-cookie"])["ledger_session"]
+            self.assertEqual(cookie["path"], "/agent")
+            self.assertEqual(cookie["samesite"], "lax")
+            self.assertTrue(cookie["secure"])
+            self.assertTrue(cookie["httponly"])
             self.assertEqual(client.get("/agent/api/auth/me").json()["user"]["email"], credentials["email"])
             response = client.get("/agent/api/groups")
             self.assertEqual(response.status_code, 200)
@@ -95,9 +99,6 @@ class AppSecurityTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/auth/register", json=account).status_code, 201)
         path = "/api/cards/connections"
         credentials = {"issuer": "0301", "username": "card-account", "password": "card-password"}
-        self.assertEqual(self.client.post(path, json=credentials).status_code, 403)
-        token, _ = mailbox_token(self.client, account["email"], "verify")
-        self.assertEqual(self.client.post("/api/auth/verify-email", json={"token": token}).status_code, 200)
         response = self.client.post(path, json={**credentials, "issuer": "0002"})
         self.assertEqual(response.status_code, 400)
 
@@ -119,6 +120,12 @@ class AppSecurityTest(unittest.TestCase):
     def test_local_encryption_key_survives_app_restart(self):
         ciphertext = self.settings.cipher().encrypt(b"connection identifier")
         self.assertEqual(self.settings.cipher().decrypt(ciphertext), b"connection identifier")
+
+    def test_mcp_api_key_loads_from_env_without_appearing_in_settings_repr(self):
+        with patch.dict(os.environ, {"MCP_API_KEY": " test-only-key "}), patch("ledger.config.load_dotenv"):
+            settings = Settings.from_env()
+        self.assertEqual(settings.mcp_api_key, "test-only-key")
+        self.assertNotIn("test-only-key", repr(settings))
 
     def test_scheduler_polls_without_a_browser_request(self):
         called = Event()

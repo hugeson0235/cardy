@@ -8,9 +8,10 @@ import unittest
 from unittest.mock import patch
 
 import httpx
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from ledger import cards, categories, groups, identity
+from ledger import cards, categories, identity
 from ledger.assistant_gateway import GatewayError, LetsurGateway
 from ledger.config import Settings
 from ledger.db import Database
@@ -44,11 +45,14 @@ class CategoryTest(unittest.TestCase):
     def setUp(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.db = Database(folder / "test.sqlite3")
-        self.db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA)
+        self.db.initialize(identity.SCHEMA, cards.SCHEMA, categories.SCHEMA)
         with self.db.write() as conn:
             for user_id in (1, 2):
-                conn.execute("INSERT INTO users VALUES (?, ?, '사용자', x'00', x'00')",
-                             (user_id, f"{user_id}@test.example"))
+                conn.execute(
+                    "INSERT INTO users (id, email, name, password_salt, password_hash) "
+                    "VALUES (?, ?, '사용자', x'00', x'00')",
+                    (user_id, f"{user_id}@test.example"),
+                )
                 conn.execute(
                     "INSERT INTO cards (id, user_id, issuer, label, masked_number, source_key, "
                     "source_number, duplicate_index, registered) "
@@ -56,14 +60,14 @@ class CategoryTest(unittest.TestCase):
                     (user_id, user_id, str(user_id)),
                 )
 
-    def transaction(self, merchant, user_id=1):
+    def transaction(self, merchant, user_id=1, *, card_id=None):
         with self.db.write() as conn:
             return conn.execute(
                 "INSERT INTO transactions (user_id, card_id, occurred_on, occurred_at, merchant, currency, "
                 "amount_minor, net_minor, status, kind, fingerprint, occurrence, approval_key, snapshot_net, "
                 "snapshot_status) VALUES (?, ?, '2026-11-30', '12:00:00', ?, 'KRW', 32123, 32123, "
                 "'approved', 'purchase', lower(hex(randomblob(16))), 1, 'private-approval-key', 32123, 'approved')",
-                (user_id, user_id, merchant),
+                (user_id, card_id if card_id is not None else user_id, merchant),
             ).lastrowid
 
     def classification(self, transaction_id):
@@ -73,6 +77,35 @@ class CategoryTest(unittest.TestCase):
                 (transaction_id,),
             ).fetchone()
         return tuple(row)
+
+    def test_synchronous_rules_are_scoped_to_the_user_and_mode_and_preserve_manual_clears(self):
+        known = self.transaction("㈜스타벅스코리아 강남역점")
+        self.transaction("모호한 이름")
+        override = self.transaction("이마트")
+        peer = self.transaction("스타벅스", user_id=2)
+        with self.db.write() as conn:
+            conn.execute("""INSERT INTO cards
+                (id, user_id, mode, issuer, label, masked_number, source_key, source_number, duplicate_index, registered)
+                VALUES (3, 1, 'demo', '0301', '데모 카드', '3333', '3', x'00', 0, 1)
+            """)
+            conn.execute("""INSERT INTO transaction_categories
+                (transaction_id, merchant_key, source, state) VALUES (?, '이마트', 'manual', 'unidentifiable')
+            """, (override,))
+        other_mode = self.transaction("스타벅스", card_id=3)
+
+        self.assertEqual(categories.classify_rules_for_user(self.db, 1, "mock"), 1)
+        self.assertEqual(categories.classify_rules_for_user(self.db, 1, "mock"), 0)
+        self.assertEqual(self.classification(known), ("food", "cafe", "classified", "merchant"))
+        self.assertEqual(self.classification(override), (None, None, "unidentifiable", "manual"))
+        with self.db.read() as conn:
+            assigned = conn.execute(
+                "SELECT transaction_id FROM transaction_categories WHERE major_id IS NOT NULL"
+            ).fetchall()
+        self.assertEqual([row[0] for row in assigned], [known])
+        self.assertEqual(categories.classify_rules_for_user(self.db, 2, "mock"), 1)
+        self.assertEqual(self.classification(peer), ("food", "cafe", "classified", "merchant"))
+        self.assertEqual(categories.classify_rules_for_user(self.db, 1, "demo"), 1)
+        self.assertEqual(self.classification(other_mode), ("food", "cafe", "classified", "merchant"))
 
     def test_scans_existing_and_new_rows_and_uses_verified_merchants_without_model(self):
         first = self.transaction("  스타벅스  ")
@@ -86,25 +119,31 @@ class CategoryTest(unittest.TestCase):
         self.assertEqual(self.classification(second), ("food", "groceries", "classified", "merchant"))
         self.assertEqual(unavailable.calls, [])
 
-    def test_lifespan_polls_without_browser_access_or_daily_sync(self):
-        def wait_for_classification(tx):
+    def test_lifespan_runs_configured_model_without_browser_access_or_daily_sync(self):
+        def wait_for_classification(tx, source):
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
                 with self.db.read() as conn:
                     row = conn.execute(
-                        "SELECT state FROM transaction_categories WHERE transaction_id = ?", (tx,),
+                        "SELECT state, source FROM transaction_categories WHERE transaction_id = ?", (tx,),
                     ).fetchone()
-                if row and row["state"] == "classified":
+                if row and tuple(row) == ("classified", source):
                     return
                 time.sleep(0.01)
             self.fail(f"Transaction {tx} was not classified by the worker")
 
         historical = self.transaction("스타벅스")
-        app = create_app(Settings(db_path=self.db.path, sync_enabled=False))
+        app = create_app(Settings(db_path=self.db.path, sync_enabled=False,
+                                  letsur_api_key="fake-secret", letsur_model="model-code"))
+        request = httpx.Request("POST", "https://gw.letsur.ai/v1/chat/completions")
+        model = httpx.Response(200, request=request, json={"choices": [{"message": {
+            "content": answer("food", "dining")["content"],
+        }}]})
         faster_worker = partial(categories.category_worker, poll_interval=0.01)
-        with patch("ledger.categories.category_worker", faster_worker), TestClient(app):
-            wait_for_classification(historical)
-            wait_for_classification(self.transaction("이마트"))
+        with (patch("ledger.categories.category_worker", faster_worker),
+              patch("ledger.assistant_gateway.httpx.post", return_value=model), TestClient(app)):
+            wait_for_classification(historical, "merchant")
+            wait_for_classification(self.transaction("모호한 이름"), "model")
 
     def test_api_routes_require_ownership_and_validate_category_pairs_and_sqlite_id_bounds(self):
         tx = self.transaction("이마트")
@@ -115,24 +154,24 @@ class CategoryTest(unittest.TestCase):
                          (identity._token_hash(token), int(time.time()) + 60))
         with TestClient(create_app(Settings(db_path=self.db.path, sync_enabled=False))) as client:
             self.assertEqual(client.get("/api/categories").status_code, 401)
-            self.assertEqual(client.post("/api/categories/retry").status_code, 401)
             client.cookies.set(identity.SESSION_COOKIE, token)
             taxonomy = client.get("/api/categories").json()
-            self.assertFalse(taxonomy["model_available"])
-            self.assertIn({"id": "other", "name": "기타", "children": []}, taxonomy["categories"])
+            self.assertEqual(set(taxonomy), {"categories"})
+            self.assertIn({"id": "other", "name": "기타", "minors": []}, taxonomy["categories"])
             body = {"major_id": "food", "minor_id": "dining"}
             self.assertEqual(client.put(f"/api/transactions/{outsider_tx}/category", json=body).status_code, 404)
             self.assertEqual(client.put(f"/api/transactions/{2 ** 63}/category", json=body).status_code, 422)
             endpoint = f"/api/transactions/{tx}/category"
             self.assertEqual(client.put(endpoint, json={**body, "major_id": "transport"}).status_code, 422)
-            self.assertEqual(client.put(endpoint, json=body).json()["category"]["source"], "manual")
+            self.assertEqual(client.put(endpoint, json=body).json(),
+                             {"transaction_id": tx, **body, "category_source": "manual"})
             major_only = {"major_id": "education", "minor_id": None}
-            chosen = client.put(endpoint, json=major_only).json()["category"]
-            self.assertEqual((chosen["major_id"], chosen["minor_id"], chosen["needs_review"]),
-                             ("education", None, False))
+            self.assertEqual(client.put(endpoint, json=major_only).json(),
+                             {"transaction_id": tx, **major_only, "category_source": "manual"})
             body = {"major_id": None, "minor_id": None}
-            self.assertEqual(client.put(endpoint, json=body).json()["category"]["state"], "review")
-            self.assertEqual(client.post("/api/categories/retry").json(), {"queued": 0})
+            self.assertEqual(client.put(endpoint, json=body).json(),
+                             {"transaction_id": tx, **body, "category_source": "manual"})
+            self.assertEqual(client.post("/api/categories/retry").status_code, 404)
 
     def test_unknown_unconfigured_rows_remain_distinct_from_other_and_resume_with_a_model(self):
         tx = self.transaction("모호한 이름")
@@ -144,6 +183,13 @@ class CategoryTest(unittest.TestCase):
         model = Model(answer("other", None))
         self.assertTrue(categories.process_category_job(self.db, model))
         self.assertEqual(self.classification(tx), ("other", None, "classified", "model"))
+
+    def test_category_service_rejects_out_of_range_transaction_ids(self):
+        for invalid in (0, 2**63):
+            with self.subTest(transaction_id=invalid):
+                with self.assertRaises(HTTPException) as error:
+                    categories.set_manual_category(self.db, 1, "mock", invalid, "food", "cafe")
+                self.assertEqual(error.exception.status_code, 422)
 
     def test_invalid_parent_is_an_error_while_supported_lower_confidence_keeps_the_category(self):
         first = self.transaction("이름 A")
@@ -193,32 +239,32 @@ class CategoryTest(unittest.TestCase):
         self.assertEqual(self.classification(first), ("shopping", None, "classified", "model"))
         self.assertEqual(self.classification(second), (None, None, "unidentifiable", "none"))
 
-    def test_model_failure_keeps_a_local_reviewable_category(self):
+    def test_merchant_hints_classify_immediately_without_a_model_call(self):
         tx = self.transaction("푸드네트워크")
-        model = Model(GatewayError("Temporary provider failure"))
-        self.assertTrue(categories.process_category_job(self.db, model))
+        model = Model(answer("shopping", "general"))
+        self.assertEqual(categories.classify_rules_for_user(self.db, 1, "mock"), 1)
+        self.assertFalse(categories.process_category_job(self.db, model))
         self.assertEqual(self.classification(tx), ("food", None, "classified", "merchant"))
         with self.db.read() as conn:
-            overlay, cause = conn.execute("SELECT needs_review, reason_code FROM transaction_categories "
-                                          "WHERE transaction_id = ?", (tx,)).fetchone()
-        self.assertEqual((overlay, cause), (1, "model_failed_with_local_evidence"))
+            cause = conn.execute("SELECT reason_code FROM transaction_categories WHERE transaction_id = ?",
+                                 (tx,)).fetchone()["reason_code"]
+        self.assertEqual(cause, "merchant_hint")
 
-    def test_category_version_reprocesses_legacy_results_once_and_keeps_manual_choices(self):
-        automated = self.transaction("쿠팡")
-        manual = self.transaction("쿠팡")
+    def test_worker_keeps_legacy_classified_transactions_out_of_the_model_queue(self):
+        automated = self.transaction("모호한 거래 A")
+        pending = self.transaction("모호한 거래 B")
         with self.db.write() as conn:
             conn.execute("INSERT INTO transaction_categories (transaction_id, merchant_key, major_id, minor_id, "
-                         "source, state, classifier_version) VALUES (?, '쿠팡', 'shopping', 'general', 'merchant', "
+                         "source, state, classifier_version) VALUES (?, '모호한 거래 A', 'shopping', 'general', 'model', "
                          "'classified', 1)", (automated,))
             conn.execute("INSERT INTO transaction_categories (transaction_id, merchant_key, major_id, minor_id, "
-                         "source, state, classifier_version) VALUES (?, '쿠팡', 'shopping', 'general', 'manual', "
-                         "'classified', 1)", (manual,))
-        unavailable = Model()
-        unavailable.available = False
-        self.assertTrue(categories.process_category_job(self.db, unavailable))
-        self.assertFalse(categories.process_category_job(self.db, unavailable))
-        self.assertEqual(self.classification(automated), ("shopping", None, "classified", "merchant"))
-        self.assertEqual(self.classification(manual), ("shopping", "general", "classified", "manual"))
+                         "source, state, classifier_version) VALUES (?, '모호한 거래 B', NULL, NULL, 'none', "
+                         "'review', 1)", (pending,))
+        model = Model(answer("food", "cafe"))
+        self.assertTrue(categories.process_category_job(self.db, model))
+        self.assertEqual(self.classification(automated), ("shopping", "general", "classified", "model"))
+        self.assertEqual(self.classification(pending), ("food", "cafe", "classified", "model"))
+        self.assertFalse(categories.process_category_job(self.db, model))
 
     def test_schema_migration_preserves_legacy_categories_and_alias_reconciliation(self):
         manual = self.transaction("가상동 모빌리티")
@@ -238,12 +284,25 @@ class CategoryTest(unittest.TestCase):
                 (transaction_id, merchant_key, major_id, minor_id, source, reason, state)
                 VALUES (?, '가상동 모빌리티', 'transport', 'taxi', 'manual', '지켜야 할 수정', 'classified'),
                        (?, '가상결제', NULL, NULL, 'none', 'AI 설정이 필요해요.', 'review')""", (manual, unrecognized))
+            conn.execute("""CREATE TABLE transaction_private (
+                transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+                note TEXT NOT NULL, tags TEXT NOT NULL
+            )""")
+            conn.execute("""CREATE TRIGGER preserve_transaction_private_on_alias
+                AFTER INSERT ON transaction_aliases BEGIN
+                    INSERT OR IGNORE INTO transaction_private
+                    SELECT NEW.transaction_id, note, tags FROM transaction_private WHERE transaction_id = NEW.alias_id;
+                END
+            """)
+            conn.execute("INSERT INTO transaction_private VALUES (?, '기존 메모', '[]')", (manual,))
         self.db.initialize(categories.SCHEMA)
         categories.migrate_categories(self.db)
         categories.migrate_categories(self.db)
         self.assertEqual(self.classification(manual), ("transport", "taxi", "classified", "manual"))
         with self.db.write() as conn:
             conn.execute("INSERT INTO transaction_aliases VALUES (?, ?)", (manual, approved))
+            notes = conn.execute("SELECT transaction_id, note FROM transaction_private").fetchall()
+            self.assertEqual([tuple(row) for row in notes], [(manual, "기존 메모")])
             conn.execute("DELETE FROM transactions WHERE id = ?", (manual,))
         self.assertEqual(self.classification(approved), ("transport", "taxi", "classified", "manual"))
         gateway = Model()
@@ -298,7 +357,7 @@ class CategoryTest(unittest.TestCase):
         self.assertTrue(categories.process_category_job(self.db, model))
         self.assertEqual(self.classification(tx), ("food", "cafe", "classified", "model"))
 
-    def test_repeated_unanimous_corrections_precede_the_verified_mapping(self):
+    def test_manual_edits_do_not_create_merchant_rules_for_later_transactions(self):
         before = [self.transaction("스타벅스") for _ in range(2)]
         for tx in before:
             categories.set_manual_category(self.db, 1, "mock", tx, "giving", "gifts")
@@ -307,7 +366,7 @@ class CategoryTest(unittest.TestCase):
         model = Model()
         self.assertTrue(categories.process_category_job(self.db, model))
         self.assertTrue(categories.process_category_job(self.db, model))
-        self.assertEqual(self.classification(same_user), ("giving", "gifts", "classified", "merchant"))
+        self.assertEqual(self.classification(same_user), ("food", "cafe", "classified", "merchant"))
         self.assertEqual(self.classification(other_user), ("food", "cafe", "classified", "merchant"))
         self.assertEqual(model.calls, [])
 
@@ -332,6 +391,22 @@ class CategoryTest(unittest.TestCase):
         self.assertFalse(categories.process_category_job(self.db, model))
         self.assertEqual(self.classification(tx), ("transport", "taxi", "classified", "manual"))
 
+    def test_manual_alias_merge_wins_when_the_model_finishes_later(self):
+        surviving = self.transaction("모호한 이름")
+        alias = self.transaction("모호한 이름")
+        categories.set_manual_category(self.db, 1, "mock", alias, None, None)
+
+        def merge_during_completion():
+            with self.db.write() as conn:
+                conn.execute("INSERT INTO transaction_aliases VALUES (?, ?)", (alias, surviving))
+                conn.execute("DELETE FROM transactions WHERE id = ?", (alias,))
+            return answer("food", "cafe")
+
+        model = Model(merge_during_completion)
+        self.assertTrue(categories.process_category_job(self.db, model))
+        self.assertFalse(categories.process_category_job(self.db, model))
+        self.assertEqual(self.classification(surviving), (None, None, "unidentifiable", "manual"))
+
     def test_manual_category_follows_a_reversal_when_sync_resolves_its_alias(self):
         old = self.transaction("택시")
         resolved = self.transaction("택시")
@@ -342,6 +417,20 @@ class CategoryTest(unittest.TestCase):
         self.assertEqual(self.classification(resolved), ("transport", "taxi", "classified", "manual"))
         categories.set_manual_category(self.db, 1, "mock", old, "other", None)
         self.assertEqual(self.classification(resolved), ("other", None, "classified", "manual"))
+
+    def test_newer_reviewed_model_on_an_alias_cannot_replace_manual_category(self):
+        alias = self.transaction("모호한 이름")
+        surviving = self.transaction("모호한 이름")
+        with self.db.write() as conn:
+            conn.execute("""INSERT INTO transaction_categories
+                (transaction_id, merchant_key, major_id, minor_id, source, state, updated_at, reviewed_at)
+                VALUES (?, '모호한 이름', 'food', 'cafe', 'model', 'classified', 200, 200),
+                       (?, '모호한 이름', 'transport', 'taxi', 'manual', 'classified', 100, 0)
+            """, (alias, surviving))
+            conn.execute("INSERT INTO transaction_aliases VALUES (?, ?)", (alias, surviving))
+            conn.execute("DELETE FROM transactions WHERE id = ?", (alias,))
+
+        self.assertEqual(self.classification(surviving), ("transport", "taxi", "classified", "manual"))
 
     def test_model_tool_receives_only_current_users_category_corrections_and_minimal_purchase_data(self):
         same_user = self.transaction("미확인결제")
@@ -375,14 +464,14 @@ class CategoryTest(unittest.TestCase):
         self.assertEqual(self.classification(tx), (None, None, "failed", "none"))
         self.assertEqual(len(model.calls), 1)
 
-    def test_failed_model_call_backs_off_and_manual_retry_is_owner_scoped(self):
+    def test_failed_model_call_backs_off_and_retries_automatically(self):
         tx = self.transaction("모호한 이름")
         model = Model(GatewayError("provider detail should stay private"), answer("food", "cafe"))
         self.assertTrue(categories.process_category_job(self.db, model))
         self.assertEqual(self.classification(tx), (None, None, "failed", "none"))
         self.assertFalse(categories.process_category_job(self.db, model))
-        self.assertEqual(categories.retry_categories(self.db, 2, "mock"), 0)
-        self.assertEqual(categories.retry_categories(self.db, 1, "mock"), 1)
+        with self.db.write() as conn:
+            conn.execute("UPDATE transaction_categories SET retry_at = ? WHERE transaction_id = ?", (0, tx))
         self.assertTrue(categories.process_category_job(self.db, model))
         self.assertEqual(self.classification(tx), ("food", "cafe", "classified", "model"))
 

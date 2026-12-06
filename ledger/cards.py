@@ -1,4 +1,4 @@
-"""Card selection, synchronization and the private transaction ledger."""
+"""Card connections, registration, and transaction synchronization."""
 from __future__ import annotations
 
 from calendar import monthrange
@@ -18,9 +18,10 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt
 
+from .categories import classify_rules_for_user
 from .codef import Approval, CardProvider, ProviderCard, ProviderError, normalized_card_number
 from .db import Database
-from .identity import require_user, require_verified_user
+from .identity import require_user
 from .issuers import ISSUERS, PASSWORD_ISSUERS
 
 
@@ -148,8 +149,6 @@ def migrate_cards(db: Database) -> None:
 
 
 _KST = ZoneInfo("Asia/Seoul")
-_KINDS = {"purchase", "installment", "cash_advance"}
-_STATUSES = {"approved", "partially_canceled", "canceled"}
 _DAY = timedelta(days=1)
 _MAX_WINDOW_DAYS = 92
 
@@ -218,7 +217,7 @@ def _masked_number(value: str) -> str:
 
 
 class CardService:
-    def __init__(self, db, provider: CardProvider, cipher: Fernet, *, clock=None):
+    def __init__(self, db: Database, provider: CardProvider, cipher: Fernet, *, clock=None):
         self.db = db
         self.provider = provider
         self.cipher = cipher
@@ -308,7 +307,7 @@ class CardService:
             "mode": self.mode,
             "last_sync_at": state["last_sync_at"] if state else None,
             "issuers": [
-                {"code": code, "name": issuer.name, "login_methods": ["password"]}
+                {"code": code, "name": issuer.name, "help_url": issuer.help_url, "help_note": issuer.help_note}
                 for code, issuer in PASSWORD_ISSUERS.items()
             ],
             "issuer_names": {code: issuer.name for code, issuer in ISSUERS.items()},
@@ -342,6 +341,11 @@ class CardService:
                                (_provider_issue(error), user_id, self.mode, issuer))
 
     def connect(self, user_id: int, issuer: str, username: str, password: str) -> dict:
+        if issuer not in PASSWORD_ISSUERS:
+            raise InvalidCards("지원 카드사를 선택해 주세요.")
+        username = username.strip()
+        if not username or not password.strip():
+            raise InvalidCards("카드사 아이디와 비밀번호를 입력해 주세요.")
         with self._lock(user_id) as token:
             with self.db.read() as connection:
                 current = connection.execute(
@@ -377,24 +381,14 @@ class CardService:
                     (user_id, self.mode, issuer, self.clock().astimezone(UTC).isoformat()),
                 )
             # Persist the external link before listing cards so a failed listing can be retried using it.
-            self._discover(user_id, token, issuer, connected_id, credentials_updated=True)
-        return self.overview(user_id)
+            self._discover(user_id, token, issuer, connected_id)
+            overview = self.overview(user_id)
+        return {
+            "connection": next(row for row in overview["connections"] if row["issuer"] == issuer),
+            "cards": [row for row in overview["cards"] if row["issuer"] == issuer],
+        }
 
-    def discover(self, user_id: int, issuer: str) -> dict:
-        with self._lock(user_id) as token:
-            with self.db.read() as connection:
-                link = connection.execute(
-                    """SELECT a.connected_id, l.disconnect_pending FROM card_connections l JOIN card_credentials a USING(user_id, mode)
-                       WHERE l.user_id=? AND l.mode=? AND l.issuer=?""", (user_id, self.mode, issuer),
-                ).fetchone()
-            if not link:
-                raise InvalidCards("먼저 카드사를 연결해 주세요.")
-            if link["disconnect_pending"]:
-                raise DisconnectPending
-            self._discover(user_id, token, issuer, self._decode(link["connected_id"]))
-        return self.overview(user_id)
-
-    def _discover(self, user_id: int, token: str, issuer: str, connected_id: str, *, credentials_updated=False) -> None:
+    def _discover(self, user_id: int, token: str, issuer: str, connected_id: str) -> None:
         try:
             discovered = self.provider.cards(connected_id, issuer)
             with self.db.write() as connection:
@@ -436,17 +430,17 @@ class CardService:
                          self.cipher.encrypt(card.number.encode()), card.duplicate_index),
                     )
                 connection.execute(
-                    """UPDATE card_connections SET last_discovered_at=?,
-                         sync_issue=CASE WHEN (last_success_at IS NULL AND sync_issue='retry') OR ? THEN NULL
-                                         ELSE sync_issue END
+                    """UPDATE card_connections SET last_discovered_at=?, sync_issue=NULL
                        WHERE user_id=? AND mode=? AND issuer=?""",
-                    (self.clock().astimezone(UTC).isoformat(), credentials_updated, *scope),
+                    (self.clock().astimezone(UTC).isoformat(), *scope),
                 )
         except ProviderError as error:
             self._mark_issuer_issue(user_id, token, issuer, error)
             raise
 
     def disconnect(self, user_id: int, issuer: str) -> dict:
+        if issuer not in ISSUERS:
+            raise InvalidCards("카드사를 찾을 수 없어요.")
         scope = (user_id, self.mode, issuer)
         with self._lock(user_id) as token:
             with self.db.write() as connection:
@@ -478,7 +472,7 @@ class CardService:
                              SELECT 1 FROM card_connections WHERE user_id = ? AND mode = ?)""",
                         (user_id, self.mode, user_id, self.mode),
                     )
-        return self.overview(user_id)
+        return {"ok": True, "issuer": issuer}
 
     def register(self, user_id: int, card_ids: list[int]) -> dict:
         with self._lock(user_id) as token:
@@ -487,9 +481,10 @@ class CardService:
             selected = [row for row in rows if row["id"] in card_ids]
             if {row["id"] for row in selected} != set(card_ids):
                 raise InvalidCards("연결한 계정에서 사용 가능한 카드를 선택해 주세요.")
-            registration = self._sync(user_id, token, [row for row in selected if not row["registered"]],
-                                      now=self.clock(), summarize=True)
-        return {**self.overview(user_id), "registration": registration}
+            synced_count = self._sync(user_id, token, [row for row in selected if not row["registered"]],
+                                      now=self.clock())
+            cards = self.overview(user_id)["cards"]
+        return {"cards": cards, "synced_count": synced_count}
 
     def unregister(self, user_id: int, card_id: int) -> dict:
         with self._lock(user_id) as token:
@@ -503,37 +498,44 @@ class CardService:
                 ).rowcount
                 if not changed:
                     raise InvalidCards("등록된 카드를 찾을 수 없어요.")
-        return self.overview(user_id)
+        return {"ok": True, "card_id": card_id}
 
-    def refresh(self, user_id: int, *, issuer: str | None = None) -> dict:
+    def refresh(self, user_id: int, issuer: str | None = None) -> dict:
         with self._lock(user_id) as token:
             with self.db.read() as connection:
                 rows = [row for row in self._sync_cards(connection, user_id)
                         if row["registered"] and (issuer is None or row["issuer"] == issuer)]
             if issuer is not None and not rows:
                 raise InvalidCards("이 카드사에 조회할 수 있는 등록 카드가 없어요.")
-            issues = self._refresh_issuers(user_id, token, rows, now=self.clock())
-            if issues and len(issues) == len({row["issuer"] for row in rows}):
-                raise issues[0][1]
-        overview = self.overview(user_id)
-        if issues:
-            overview["refresh_issues"] = [{"issuer": code, "issuer_name": ISSUERS[code].name,
-                                           "message": _provider_message(error)} for code, error in issues]
-        return overview
+            counts, issues = self._refresh_issuers(user_id, token, rows, now=self.clock())
+            if issues and not counts:
+                raise next(iter(issues.values()))
+            return {
+                "refreshed_at": self.clock().astimezone(UTC).isoformat(),
+                "results": [
+                    {"issuer": code, "ok": True, "synced_count": count}
+                    for code, count in counts.items()
+                ] + [
+                    {"issuer": code, "ok": False, "synced_count": 0, "message": _provider_message(error)}
+                    for code, error in issues.items()
+                ],
+                "synced_count": sum(counts.values()),
+            }
 
     def _refresh_issuers(self, user_id: int, token: str, cards: list[sqlite3.Row], *,
-                         now: datetime, daily_day: str | None = None) -> list[tuple[str, ProviderError]]:
+                         now: datetime, daily_day: str | None = None) -> tuple[dict[str, int], dict[str, ProviderError]]:
         grouped = defaultdict(list)
         for card in cards:
             grouped[card["issuer"]].append(card)
 
-        issues = []
+        counts = {}
+        issues = {}
         for issuer, rows in grouped.items():
             try:
-                self._sync(user_id, token, rows, now=now, daily_day=daily_day)
+                counts[issuer] = self._sync(user_id, token, rows, now=now, daily_day=daily_day)
             except ProviderError as error:
-                issues.append((issuer, error))
-        return issues
+                issues[issuer] = error
+        return counts, issues
 
     def _sync_cards(self, connection, user_id: int) -> list[sqlite3.Row]:
         return connection.execute(
@@ -543,9 +545,10 @@ class CardService:
         ).fetchall()
 
     def _sync(self, user_id: int, token: str, cards: list[sqlite3.Row], *, now: datetime,
-              daily_day: str | None = None, summarize: bool = False) -> dict | None:
+              daily_day: str | None = None) -> int:
         if not cards:
-            return
+            classify_rules_for_user(self.db, user_id, self.mode)
+            return 0
         today = now.astimezone(_KST).date()
         results = []
         for card in cards:
@@ -576,11 +579,12 @@ class CardService:
             except ProviderError as error:
                 self._mark_issuer_issue(user_id, token, card["issuer"], error)
                 raise
-            results.append((card["id"], card["issuer"], floor, gap, start, approvals))
+            results.append((card["id"], card["issuer"], floor, gap, approvals))
+        synced_count = 0
         with self.db.write() as connection:
             self._check_token(connection, user_id, token)
-            for card_id, issuer, floor, gap, start, approvals in results:
-                _reconcile(connection, user_id, card_id, approvals, issuer)
+            for card_id, issuer, floor, gap, approvals in results:
+                synced_count += _reconcile(connection, user_id, card_id, approvals, issuer)
                 connection.execute(
                     """
                     UPDATE cards SET registered = 1, unregistered_at = NULL, history_start = ?, history_gap_before = ?,
@@ -599,16 +603,8 @@ class CardService:
                 "UPDATE card_sync_state SET last_sync_at = ? WHERE user_id = ? AND mode = ?",
                 (last_sync, user_id, self.mode),
             )
-            if summarize:
-                ids = [result[0] for result in results]
-                first = min(result[4] for result in results).isoformat()
-                last = today.isoformat()
-                placeholders = ",".join("?" for _ in ids)
-                count = connection.execute(
-                    f"SELECT COUNT(*) FROM transactions WHERE user_id=? AND card_id IN ({placeholders}) AND occurred_on BETWEEN ? AND ?",
-                    (user_id, *ids, first, last),
-                ).fetchone()[0]
-                return {"cards": ids, "start": first, "end": last, "transaction_count": count}
+        classify_rules_for_user(self.db, user_id, self.mode)
+        return synced_count
 
     def _scheduled_sync(self, user_id: int, now: datetime, day: str) -> bool:
         try:
@@ -622,7 +618,7 @@ class CardService:
                 if not cards:
                     return False
                 pending = {row["issuer"] for row in cards if row["issuer"] not in synced_today or row["synced_through"] != day}
-                issues = self._refresh_issuers(user_id, token, [row for row in cards if row["issuer"] in pending],
+                _, issues = self._refresh_issuers(user_id, token, [row for row in cards if row["issuer"] in pending],
                                                now=now, daily_day=day)
                 with self.db.write() as connection:
                     self._check_token(connection, user_id, token)
@@ -645,72 +641,22 @@ class CardService:
         except SyncBusy:
             return False
 
-    def transactions(self, user_id: int, *, card_id: int | None = None, type: str | None = None,
-                     q: str = "", from_date: date | None = None, to_date: date | None = None,
-                     offset: int = 0, limit: int = 50) -> dict:
-        conditions = ["t.user_id = ?", "c.mode = ?", "(c.registered = 1 OR c.unregistered_at IS NOT NULL)"]
-        params = [user_id, self.mode]
-        for field, value in (
-            ("t.card_id", card_id),
-            ("t.kind", type if type in _KINDS else None),
-            ("t.status", type if type in _STATUSES else None),
-        ):
-            if value is not None:
-                conditions.append(f"{field} = ?")
-                params.append(value)
-        if q.strip():
-            needle = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            conditions.append("(t.merchant LIKE ? ESCAPE '\\' OR c.label LIKE ? ESCAPE '\\')")
-            params.extend((f"%{needle}%", f"%{needle}%"))
-        if from_date:
-            conditions.append("t.occurred_on >= ?")
-            params.append(from_date.isoformat())
-        if to_date:
-            conditions.append("t.occurred_on <= ?")
-            params.append(to_date.isoformat())
-        filtered = "FROM transactions t JOIN cards c ON c.id = t.card_id WHERE " + " AND ".join(conditions)
-        with self.db.read() as connection:
-            rows = connection.execute(
-                "SELECT t.id, t.card_id, c.label AS card_label, c.issuer, t.occurred_on, t.occurred_at, "
-                "t.merchant, t.currency, t.amount_minor, t.net_minor, t.status, t.kind, t.net_estimated, "
-                "EXISTS (SELECT 1 FROM provisional_reversals p WHERE p.provisional_id = t.id) AS standalone_reversal "
-                + filtered + " ORDER BY t.occurred_on DESC, t.occurred_at DESC, t.id DESC LIMIT ? OFFSET ?",
-                (*params, limit, offset),
-            ).fetchall()
-            summary = connection.execute(
-                "SELECT t.currency, COUNT(*) AS row_count, SUM(t.net_minor) AS net_minor, "
-                "SUM(t.net_estimated) AS estimated_count " + filtered + " GROUP BY t.currency ORDER BY t.currency",
-                params,
-            ).fetchall()
-        return {
-            "transactions": [
-                {**dict(row), "net_estimated": bool(row["net_estimated"]),
-                 "standalone_reversal": bool(row["standalone_reversal"])}
-                for row in rows
-            ],
-            "totals": [
-                {"currency": row["currency"], "net_minor": row["net_minor"],
-                 **({"estimated_count": row["estimated_count"]} if row["estimated_count"] else {})}
-                for row in summary
-            ],
-            "total": sum(row["row_count"] for row in summary),
-            "limit": limit,
-            "offset": offset,
-        }
 
-
-def _update_snapshot(connection, row, approval: Approval) -> None:
+def _update_snapshot(connection, row, approval: Approval) -> bool:
     if row["snapshot_status"] == "canceled" or (row["snapshot_status"] == "partially_canceled"
                                                 and approval.status == "approved"):
-        return
+        return False
     if approval.net_estimated and row["snapshot_status"] == "partially_canceled" and not row["snapshot_estimated"]:
         net, estimated = row["snapshot_net"], False
     else:
         net, estimated = approval.net_minor, approval.net_estimated
+    if (row["snapshot_net"], row["snapshot_status"], row["snapshot_estimated"]) == (net, approval.status, estimated):
+        return False
     connection.execute(
         "UPDATE transactions SET snapshot_net = ?, snapshot_status = ?, snapshot_estimated = ? WHERE id = ?",
         (net, approval.status, estimated, row["id"]),
     )
+    return True
 
 
 def _insert_transaction(connection, user_id: int, card_id: int, item: Approval, fingerprint: str,
@@ -731,12 +677,13 @@ def _insert_transaction(connection, user_id: int, card_id: int, item: Approval, 
     return inserted.lastrowid
 
 
-def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval], issuer: str) -> None:
+def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval], issuer: str) -> int:
     # KB uses the same flag for full and partial cancellation slips.
     amount_based = issuer == "0301"
     snapshots = defaultdict(list)
     reversals = defaultdict(list)
     signature_counts = Counter()
+    changed = set()
     for approval in approvals:
         target = reversals if approval.reversal else snapshots
         target[_approval_fingerprint(approval)].append(approval)
@@ -761,6 +708,7 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
                         "UPDATE transactions SET fingerprint = ?, approval_key = ? WHERE id = ?",
                         (fingerprint, _approval_key(incoming[0].approval_no), candidates[0]["id"]),
                     )
+                    changed.add(candidates[0]["id"])
                     existing = candidates
 
         if numbered:
@@ -791,10 +739,11 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
                 match = unmatched[0]
             if match is not None:
                 unmatched.remove(match)
-                _update_snapshot(connection, match, item)
+                if _update_snapshot(connection, match, item):
+                    changed.add(match["id"])
             else:
                 occurrence += 1
-                _insert_transaction(connection, user_id, card_id, item, fingerprint, occurrence)
+                changed.add(_insert_transaction(connection, user_id, card_id, item, fingerprint, occurrence))
 
     reversal_kinds = {}
     for fingerprint, incoming in reversals.items():
@@ -838,11 +787,16 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
                     (provisional_id, transaction_id),
                 )
                 connection.execute("DELETE FROM transactions WHERE id = ?", (provisional_id,))
+                changed.add(transaction_id)
         elif provisional_id is not None:
-            connection.execute(
-                "UPDATE transactions SET net_minor = ?, status = ?, net_estimated = ? WHERE id = ?",
-                (reversal["net_minor"], reversal["status"], reversal["net_estimated"], provisional_id),
+            values = reversal["net_minor"], reversal["status"], reversal["net_estimated"]
+            update = connection.execute(
+                """UPDATE transactions SET net_minor = ?, status = ?, net_estimated = ?
+                   WHERE id = ? AND (net_minor, status, net_estimated) IS NOT (?, ?, ?)""",
+                (*values, provisional_id, *values),
             )
+            if update.rowcount:
+                changed.add(provisional_id)
         else:
             item = Approval(
                 date.fromisoformat(reversal["occurred_on"]), reversal["occurred_at"], reversal["merchant"],
@@ -852,12 +806,13 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
             provisional_id = _insert_transaction(
                 connection, user_id, card_id, item, f"reversal:{key[0]}", key[1], approval_key=reversal["approval_key"],
             )
+            changed.add(provisional_id)
             connection.execute(
                 "INSERT INTO provisional_reversals(card_id, fingerprint, occurrence, provisional_id) VALUES (?, ?, ?, ?)",
                 (card_id, *key, provisional_id),
             )
 
-    connection.execute(
+    adjusted = connection.execute(
         """
         WITH adjustments AS (
             SELECT transaction_id, SUM(net_minor) AS net_delta, MAX(net_estimated) AS estimated,
@@ -874,18 +829,26 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
             WHERE t.card_id = :card_id AND NOT EXISTS (
                 SELECT 1 FROM provisional_reversals p WHERE p.provisional_id = t.id
             )
-        )
-        UPDATE transactions AS t SET
-          status = CASE WHEN e.fully_canceled THEN 'canceled'
+        ), updated AS (
+            SELECT t.id,
+                   CASE WHEN e.fully_canceled THEN 'canceled'
                         WHEN t.snapshot_status = 'partially_canceled' OR e.has_adjustments THEN 'partially_canceled'
-                        ELSE 'approved' END,
-          net_minor = CASE WHEN e.fully_canceled THEN 0
-                           ELSE MIN(t.snapshot_net, MAX(0, t.amount_minor + e.net_delta)) END,
-          net_estimated = CASE WHEN e.fully_canceled THEN 0 ELSE t.snapshot_estimated OR e.estimated END
-        FROM effective e WHERE t.id = e.id
+                        ELSE 'approved' END AS status,
+                   CASE WHEN e.fully_canceled THEN 0
+                        ELSE MIN(t.snapshot_net, MAX(0, t.amount_minor + e.net_delta)) END AS net_minor,
+                   CASE WHEN e.fully_canceled THEN 0 ELSE t.snapshot_estimated OR e.estimated END AS net_estimated
+            FROM effective e JOIN transactions t ON t.id = e.id
+        )
+        UPDATE transactions AS t
+        SET status = u.status, net_minor = u.net_minor, net_estimated = u.net_estimated
+        FROM updated u
+        WHERE t.id = u.id AND (t.status, t.net_minor, t.net_estimated) IS NOT (u.status, u.net_minor, u.net_estimated)
+        RETURNING id
         """,
         {"card_id": card_id, "amount_based": amount_based},
     )
+    changed.update(row["id"] for row in adjusted)
+    return len(changed)
 
 
 def _match_reversal(connection, card_id: int, reversal, *, amount_based: bool) -> int | None:
@@ -936,7 +899,6 @@ def run_due_syncs(service: CardService, hour_kst: int, *, now: datetime | None =
 
 
 router = APIRouter(prefix="/api/cards")
-transactions_router = APIRouter(prefix="/api/transactions")
 
 
 class ConnectRequest(BaseModel):
@@ -961,15 +923,13 @@ def get_cards(request: Request):
 
 @router.post("/connections")
 def connect_cards(body: ConnectRequest, request: Request):
-    user = require_verified_user(request)
-    if body.issuer not in PASSWORD_ISSUERS:
-        raise HTTPException(400, detail="지원 카드사를 선택해 주세요.")
-    username = body.username.strip()
-    password = body.password.get_secret_value()
-    if not username or not password.strip():
-        raise HTTPException(400, detail="카드사 아이디와 비밀번호를 입력해 주세요.")
+    user = require_user(request)
     try:
-        return request.app.state.card_service.connect(user["id"], body.issuer, username, password)
+        return request.app.state.card_service.connect(
+            user["id"], body.issuer, body.username, body.password.get_secret_value(),
+        )
+    except InvalidCards as error:
+        raise HTTPException(400, detail=str(error)) from None
     except DisconnectPending:
         raise HTTPException(409, detail="진행 중인 카드사 연결 해제를 완료한 뒤 다시 연결해 주세요.") from None
     except SyncBusy:
@@ -980,37 +940,20 @@ def connect_cards(body: ConnectRequest, request: Request):
 
 @router.delete("/connections/{issuer}")
 def disconnect_cards(issuer: str, request: Request):
-    user = require_verified_user(request)
-    if issuer not in ISSUERS:
-        raise HTTPException(404, detail="카드사를 찾을 수 없어요.")
+    user = require_user(request)
     try:
         return request.app.state.card_service.disconnect(user["id"], issuer)
+    except InvalidCards as error:
+        raise HTTPException(404, detail=str(error)) from None
     except SyncBusy:
         raise HTTPException(409, detail="카드 조회 또는 연결 변경이 진행 중이에요. 잠시 후 다시 시도해 주세요.") from None
     except ProviderError:
         raise HTTPException(502, detail="새 거래 수집을 중단했어요. CODEF 연결 해제를 완료하려면 다시 시도해 주세요.") from None
 
 
-@router.post("/connections/{issuer}/discover")
-def discover_cards(issuer: str, request: Request):
-    user = require_verified_user(request)
-    if issuer not in ISSUERS:
-        raise HTTPException(404, detail="카드사를 찾을 수 없어요.")
-    try:
-        return request.app.state.card_service.discover(user["id"], issuer)
-    except InvalidCards as error:
-        raise HTTPException(404, detail=str(error)) from None
-    except DisconnectPending:
-        raise HTTPException(409, detail="진행 중인 카드사 연결 해제를 완료한 뒤 다시 시도해 주세요.") from None
-    except SyncBusy:
-        raise HTTPException(409, detail="카드 조회가 진행 중입니다. 잠시 후 다시 시도해 주세요.") from None
-    except ProviderError as error:
-        raise HTTPException(502, detail=_provider_message(error)) from None
-
-
 @router.post("/register")
 def register_cards(body: RegisterRequest, request: Request):
-    user = require_verified_user(request)
+    user = require_user(request)
     try:
         return request.app.state.card_service.register(user["id"], body.card_ids)
     except InvalidCards as error:
@@ -1023,7 +966,7 @@ def register_cards(body: RegisterRequest, request: Request):
 
 @router.post("/refresh")
 def refresh_cards(request: Request, issuer: Annotated[str | None, Query(pattern=r"^\d{4}$")] = None):
-    user = require_verified_user(request)
+    user = require_user(request)
     try:
         return request.app.state.card_service.refresh(user["id"], issuer=issuer)
     except InvalidCards as error:
@@ -1036,7 +979,7 @@ def refresh_cards(request: Request, issuer: Annotated[str | None, Query(pattern=
 
 @router.delete("/{card_id}/registration")
 def unregister_card(card_id: Annotated[int, Path(ge=1, le=2**63 - 1)], request: Request):
-    user = require_verified_user(request)
+    user = require_user(request)
     try:
         return request.app.state.card_service.unregister(user["id"], card_id)
     except InvalidCards as error:
@@ -1047,25 +990,3 @@ def unregister_card(card_id: Annotated[int, Path(ge=1, le=2**63 - 1)], request: 
 
 def _provider_message(error: ProviderError) -> str:
     return f"{error} ({error.code})" if error.code else str(error)
-
-
-@transactions_router.get("")
-def get_transactions(
-    request: Request,
-    card_id: Annotated[int | None, Query(gt=0)] = None,
-    type: str | None = None,
-    q: Annotated[str, Query(max_length=150)] = "",
-    from_date: date | None = None,
-    to_date: date | None = None,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-):
-    user = require_user(request)
-    if type and type not in _KINDS | _STATUSES | {"all"}:
-        raise HTTPException(400, detail="거래 유형을 확인해 주세요.")
-    if from_date and to_date and from_date > to_date:
-        raise HTTPException(400, detail="조회 시작일은 종료일보다 늦을 수 없습니다.")
-    return request.app.state.card_service.transactions(
-        user["id"], card_id=card_id, type=type, q=q, from_date=from_date,
-        to_date=to_date, offset=offset, limit=limit,
-    )

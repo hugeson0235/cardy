@@ -8,12 +8,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import account, cards, categories, dashboard, groups, identity
+from . import cards, categories, dashboard, groups, identity
 from .assistant_gateway import LetsurGateway
 from .codef import create_provider
 from .config import Settings
 from .db import Database
-from .mail import create_mailer
 
 
 _STATIC = Path(__file__).resolve().parent / "static"
@@ -40,8 +39,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA, account.SCHEMA)
+        db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA)
         cards.migrate_cards(db)
+        groups.migrate_groups(db)
         categories.migrate_categories(db)
         app.state.card_service = cards.CardService(db, create_provider(settings), settings.cipher())
         stopped = asyncio.Event()
@@ -62,7 +62,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.db = db
     app.state.gateway = LetsurGateway.from_settings(settings)
-    app.state.mailer = create_mailer(settings)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError):
@@ -96,9 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     app.include_router(identity.router)
-    app.include_router(account.router)
     app.include_router(cards.router)
-    app.include_router(cards.transactions_router)
     app.include_router(groups.router)
     app.include_router(categories.router)
     app.include_router(dashboard.router)

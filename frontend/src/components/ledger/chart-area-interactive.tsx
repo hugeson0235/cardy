@@ -8,8 +8,8 @@ import { EmptyChart, TooltipValue } from "./chart-content"
 import { shortDate, won, type LedgerDay } from "./ledger-data"
 
 const chartConfig = {
-  current: { label: "이번 달", color: "var(--chart-1)" },
-  previous: { label: "지난달", color: "var(--chart-2)" },
+  current: { label: "이번 달", color: "var(--chart-current)" },
+  previous: { label: "지난달", color: "var(--chart-previous)" },
 } satisfies ChartConfig
 const ranges = [{ days: 0, label: "이번 달 전체" }, { days: 14, label: "최근 14일" }, { days: 7, label: "최근 7일" }]
 
@@ -49,8 +49,8 @@ export function ChartAreaInteractive({ days, empty }: { days: LedgerDay[]; empty
             <ChartTooltip cursor={false} filterNull={false} content={<ChartTooltipContent labelFormatter={label => shortDate(String(label))}
               formatter={(value, name) => <TooltipValue label={chartConfig[name as keyof typeof chartConfig].label} value={value == null ? "—" : won(Number(value))} />} />} />
             <ChartLegend content={() => <div className="flex justify-center gap-4 pt-3 text-xs">
-              <span className="flex items-center gap-1.5"><i className="h-2 w-3 rounded-[2px] bg-chart-1" />이번 달</span>
-              <span className="flex items-center gap-1.5"><i className="w-4 border-t-2 border-dashed border-chart-2" />지난달</span>
+              <span className="flex items-center gap-1.5"><i className="h-2 w-3 rounded-[2px] bg-chart-current" />이번 달</span>
+              <span className="flex items-center gap-1.5"><i className="w-4 border-t-2 border-dashed border-chart-previous" />지난달</span>
             </div>} />
             <Area dataKey="current" type="monotone" fill={`url(#${gradient})`} stroke="var(--color-current)" isAnimationActive={false} />
             <Line dataKey="previous" type="monotone" stroke="var(--color-previous)" strokeWidth={2} strokeDasharray="6 4" dot={false} isAnimationActive={false} />

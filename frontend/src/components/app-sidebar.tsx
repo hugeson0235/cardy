@@ -1,4 +1,4 @@
-import { IconInnerShadowTop } from "@tabler/icons-react"
+import { CardyLogo } from "@/components/cardy-logo"
 import { NavDocuments } from "@/components/nav-documents"
 import { NavMain } from "@/components/nav-main"
 import { NavUser } from "@/components/nav-user"
@@ -17,7 +17,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
           <SidebarMenuItem>
             <SidebarMenuButton asChild className="data-[slot=sidebar-menu-button]:p-1.5!">
               <Link to="/" onClick={() => setOpenMobile(false)}>
-                <IconInnerShadowTop className="size-5!" />
+                <CardyLogo className="size-5!" />
                 <span className="text-base font-semibold">Cardy</span>
               </Link>
             </SidebarMenuButton>

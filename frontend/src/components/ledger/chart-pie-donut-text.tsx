@@ -36,7 +36,7 @@ export function ChartPieDonutText({ overview, categories, filters, change }: {
   const selected = major ? filters.minor : filters.major
   const onSelect = (id: string) => change({ [major ? "minor" : "major"]: selected === id ? "" : id })
   const { data, rest, net } = breakdown(overview, categories, major)
-  const legend = major ? [...data, ...rest] : data
+  const legend = [...data, ...rest]
   const title = major ? major.name + " · 소분류별 지출" : "분류별 지출"
   const top = data[0]
   const total = won(net)
@@ -74,10 +74,11 @@ export function ChartPieDonutText({ overview, categories, filters, change }: {
           </ChartContainer>
           <ul className="mx-auto mt-3 grid max-w-md gap-0.5 text-sm">
             {legend.map((slice, index) => {
-              const content = <><span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: slice.fill, opacity: selected && slice.id !== selected ? 0.35 : 1 }} />
-                <span className="min-w-0 flex-1 truncate text-left">{slice.name}</span>
+              const grouped = index >= data.length
+              const content = <>{!grouped && <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: slice.fill, opacity: selected && slice.id !== selected ? 0.35 : 1 }} />}
+                <span className={"min-w-0 flex-1 truncate text-left" + (grouped ? " text-muted-foreground" : "")}>{slice.name}</span>
                 <span className="tabular-nums">{won(slice.amount)}</span><span className="w-12 text-right text-xs text-muted-foreground tabular-nums">{share(slice.amount)}</span></>
-              const classes = "flex w-full items-center gap-2 rounded-md px-2 py-1" + (index >= data.length ? " pl-6" : "")
+              const classes = "flex w-full items-center gap-2 rounded-md px-2 py-1" + (grouped ? " pl-9" : "")
               return <li key={slice.id ?? "remainder"}>{slice.id === null ? <div className={classes}>{content}</div> :
                 <button type="button" aria-pressed={selected === slice.id} onClick={() => { if (slice.id !== null) onSelect(slice.id) }}
                   className={classes + " hover:bg-muted aria-pressed:bg-muted aria-pressed:font-medium"}>{content}</button>}</li>

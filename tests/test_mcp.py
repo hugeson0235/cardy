@@ -1,0 +1,345 @@
+from dataclasses import replace
+from datetime import UTC, datetime
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from ledger.cards import DisconnectPending, InvalidCards, SyncBusy
+from ledger.codef import ProviderError
+from ledger.config import Settings
+from ledger.main import create_app
+
+
+TOOL_NAMES = {
+    "auth_register", "auth_login", "auth_logout", "auth_me",
+    "cards_list", "cards_connect", "cards_disconnect", "cards_register", "cards_unregister", "cards_refresh",
+    "categories_list", "transaction_update_category", "dashboard_personal", "dashboard_group",
+    "groups_list", "groups_create", "groups_detail", "groups_create_invite_code", "groups_join", "groups_leave",
+    "groups_remove_member",
+}
+ISSUER_CODES = {"0301", "0303", "0304", "0305", "0306", "0309", "0315"}
+PASSWORD = "cardy-test-password"
+
+
+def rpc(method, params=None, request_id=1):
+    message = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        message["params"] = params
+    if request_id is not None:
+        message["id"] = request_id
+    return message
+
+
+class McpTest(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.settings = Settings(db_path=Path(directory) / "mcp.db", sync_enabled=False)
+        self.enterContext(patch("ledger.main.categories.category_worker"))
+        self.client = self.make_client()
+
+    def make_client(self, *, root_path="", **settings):
+        app = create_app(replace(self.settings, **settings))
+        client = self.enterContext(TestClient(app, root_path=root_path))
+        app.state.card_service.clock = lambda: datetime(2026, 12, 6, 10, tzinfo=UTC)
+        return client
+
+    def assert_json(self, response, status=200):
+        self.assertEqual(response.status_code, status, response.text)
+        self.assertEqual(response.headers["Content-Type"], "application/json")
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        return response.json()
+
+    def assert_empty(self, response, status):
+        self.assertEqual(response.status_code, status, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.content, b"")
+
+    def call(self, name, /, *, error=False, **arguments):
+        response = self.client.post("/mcp", json=rpc("tools/call", {"name": name, "arguments": arguments}))
+        result = self.assert_json(response)["result"]
+        self.assertEqual(result.get("isError", False), error, result)
+        self.assertEqual(result["content"][0]["type"], "text")
+        text = result["content"][0]["text"]
+        return text if error else json.loads(text)
+
+    def register(self, email, **arguments):
+        return self.call("auth_register", email=email, password=PASSWORD, **arguments)
+
+    def test_initialize_negotiates_protocol_and_ping(self):
+        for requested, negotiated in (
+            ("2025-06-18", "2025-06-18"), ("2025-03-26", "2025-03-26"),
+            ("2024-11-05", "2025-06-18"), ("future-version", "2025-06-18"),
+        ):
+            with self.subTest(requested=requested):
+                response = self.client.post("/mcp", json=rpc("initialize", {"protocolVersion": requested}),
+                                            headers={"Accept": "application/json, text/event-stream"})
+                self.assertEqual(self.assert_json(response), {
+                    "jsonrpc": "2.0", "id": 1, "result": {
+                        "protocolVersion": negotiated,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "cardy-mcp", "version": "1.0.0"},
+                    },
+                })
+                self.assertNotIn("MCP-Session-Id", response.headers)
+        response = self.client.post("/mcp", json=rpc("notifications/initialized", request_id=None))
+        self.assert_empty(response, 202)
+        response = self.client.post("/mcp", json=rpc("ping", request_id=0),
+                                    headers={"MCP-Protocol-Version": "2025-06-18"})
+        self.assertEqual(self.assert_json(response), {"jsonrpc": "2.0", "id": 0, "result": {}})
+
+    def test_http_methods(self):
+        response = self.client.get("/mcp")
+        self.assert_empty(response, 405)
+        self.assertEqual(response.headers["Allow"], "POST, DELETE")
+        self.assert_empty(self.client.delete("/mcp"), 204)
+
+    def test_unsupported_protocol_header(self):
+        response = self.client.post("/mcp", json=rpc("ping"), headers={"MCP-Protocol-Version": "2099-01-01"})
+        error = self.assert_json(response, 400)
+        self.assertEqual(error["jsonrpc"], "2.0")
+        self.assertIn("error", error)
+
+    def test_legacy_batch_requests_and_notifications(self):
+        headers = {"MCP-Protocol-Version": "2025-03-26"}
+        notification = rpc("notifications/initialized", request_id=None)
+        response = self.client.post("/mcp", headers=headers, json=[
+            rpc("ping", request_id="first"), notification, rpc("tools/list", request_id=2),
+        ])
+        responses = self.assert_json(response)
+        self.assertEqual([item["id"] for item in responses], ["first", 2])
+        self.assertEqual(responses[0]["result"], {})
+        self.assertEqual(len(responses[1]["result"]["tools"]), 21)
+        self.assert_empty(self.client.post("/mcp", headers=headers, json=[notification, notification]), 202)
+        # 2025-06-18 forbids JSON-RPC batch arrays, and oversized batches are rejected.
+        self.assertEqual(
+            self.assert_json(self.client.post("/mcp", headers={"MCP-Protocol-Version": "2025-06-18"},
+                                              json=[rpc("ping", request_id=1)]), 400)["error"]["code"],
+            -32600,
+        )
+        self.assertEqual(
+            self.assert_json(self.client.post("/mcp", headers=headers,
+                                              json=[rpc("ping", request_id=i) for i in range(21)]), 400)["error"]["code"],
+            -32600,
+        )
+
+    def test_json_rpc_errors(self):
+        response = self.client.post("/mcp", content=b'{"bad"', headers={"Content-Type": "application/json"})
+        self.assertEqual(self.assert_json(response, 400)["error"]["code"], -32700)
+        for payload in ({"id": 1}, [], rpc("ping", request_id=True), rpc("ping", request_id=1.5)):
+            with self.subTest(payload=payload):
+                response = self.client.post("/mcp", json=payload)
+                self.assertEqual(self.assert_json(response, 400)["error"]["code"], -32600)
+        response = self.client.post("/mcp", json=[42, rpc("unknown", request_id=7), rpc("ping", request_id=8)])
+        invalid, unknown, ping = self.assert_json(response)
+        self.assertEqual((invalid["id"], invalid["error"]["code"]), (None, -32600))
+        self.assertEqual((unknown["id"], unknown["error"]["code"]), (7, -32601))
+        self.assertEqual(ping, {"jsonrpc": "2.0", "id": 8, "result": {}})
+        # An unexpected failure inside one batch item returns -32603 without dropping other results.
+        with patch("ledger.mcp._call_tool", side_effect=RuntimeError("boom")):
+            batch = self.assert_json(self.client.post("/mcp", headers={"MCP-Protocol-Version": "2025-03-26"}, json=[
+                rpc("tools/call", {"name": "auth_me", "arguments": {"session_token": "x"}}, request_id=9),
+                rpc("ping", request_id=10),
+            ]))
+        self.assertEqual((batch[0]["id"], batch[0]["error"]["code"]), (9, -32603))
+        self.assertEqual(batch[1], {"jsonrpc": "2.0", "id": 10, "result": {}})
+
+    def test_api_key_headers(self):
+        client = self.make_client(mcp_api_key="server-key")
+        for headers in ({}, {"X-MCP-API-Key": "wrong"}, {"Authorization": "Basic server-key"},
+                        {b"Authorization": b"Bearer s\xe9rver-key"}):
+            with self.subTest(headers=headers):
+                response = client.post("/mcp", json=rpc("ping"), headers=headers)
+                self.assertIn("error", self.assert_json(response, 401))
+        for headers in ({"X-MCP-API-Key": "server-key"}, {"Authorization": "Bearer server-key"},
+                        {"Authorization": "bearer server-key", "X-MCP-API-Key": "wrong"}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.assert_json(client.post("/mcp", json=rpc("ping"), headers=headers))["result"], {})
+        self.assert_json(client.get("/mcp"), 401)
+        self.assert_json(client.delete("/mcp"), 401)
+        headers = {"X-MCP-API-Key": "server-key"}
+        self.assert_empty(client.get("/mcp", headers=headers), 405)
+        self.assert_empty(client.delete("/mcp", headers=headers), 204)
+
+    def test_origins_and_browser_csrf_are_independent(self):
+        # Public deployments fail closed without MCP_API_KEY and only accept PUBLIC_ORIGIN.
+        keyless_public = self.make_client(public_origin="https://cardy.example.test")
+        self.assert_json(keyless_public.post("/mcp", json=rpc("ping")), 401)
+
+        client = self.make_client(public_origin="https://cardy.example.test", mcp_api_key="pub-key")
+        for origin in (None, "https://cardy.example.test"):
+            with self.subTest(origin=origin):
+                headers = {"Sec-Fetch-Site": "cross-site", "X-MCP-API-Key": "pub-key"}
+                if origin is not None:
+                    headers["Origin"] = origin
+                self.assert_json(client.post("/mcp", json=rpc("ping"), headers=headers))
+        for origin in ("http://testserver", "http://localhost:8000", "http://127.0.0.1:8000",
+                       "null", "https://evil.example.test", "https://localhost.evil.test",
+                       "https://evil.test@localhost", "https://localhost/path", "http://localhost:nonsense"):
+            with self.subTest(origin=origin):
+                self.assert_json(client.post("/mcp", json=rpc("ping"),
+                                             headers={"Origin": origin, "X-MCP-API-Key": "pub-key"}), 403)
+        # Local development accepts loopback origins.
+        for origin in ("http://testserver", "http://localhost:8000", "http://127.0.0.1:8000"):
+            with self.subTest(local_origin=origin):
+                self.assert_json(self.client.post("/mcp", json=rpc("ping"), headers={"Origin": origin}))
+        self.assert_json(client.post("/api/auth/logout", headers={"Sec-Fetch-Site": "cross-site"}), 403)
+
+    def test_tools_list_exposes_21_korean_tools_with_object_schemas(self):
+        tools = self.assert_json(self.client.post("/mcp", json=rpc("tools/list")))["result"]["tools"]
+        self.assertEqual(len(tools), 21)
+        self.assertEqual({tool["name"] for tool in tools}, TOOL_NAMES)
+        for tool in tools:
+            with self.subTest(tool=tool["name"]):
+                self.assertRegex(tool["description"], "[가-힣]")
+                schema = tool["inputSchema"]
+                self.assertEqual(schema["type"], "object")
+                self.assertLessEqual(set(schema["required"]), set(schema["properties"]))
+                if tool["name"] in {"auth_register", "auth_login"}:
+                    self.assertEqual(set(schema["required"]), {"email", "password"})
+                    self.assertNotIn("session_token", schema["properties"])
+                else:
+                    self.assertIn("session_token", schema["required"])
+                    self.assertEqual(schema["properties"]["session_token"]["type"], "string")
+        by_name = {tool["name"]: tool for tool in tools}
+        self.assertIn("공식", by_name["cards_list"]["description"])
+        self.assertIn("cards_list", by_name["cards_connect"]["description"])
+        for code in ISSUER_CODES:
+            self.assertIn(code, by_name["cards_connect"]["description"])
+        self.assertIn("공유", by_name["groups_join"]["description"])
+        query_schema = by_name["dashboard_group"]["inputSchema"]
+        self.assertEqual(set(query_schema["required"]), {"session_token", "group_id"})
+        self.assertEqual(set(query_schema["properties"]), {
+            "session_token", "group_id", "month", "q", "major_id", "date", "limit", "offset",
+        })
+
+    def test_tools_require_a_live_argument_token_and_ignore_browser_cookie(self):
+        cookie_login = self.client.post("/api/auth/register", json={"email": "browser@example.test", "password": PASSWORD})
+        self.assertEqual(cookie_login.status_code, 201)
+        self.assertIn("ledger_session", self.client.cookies)
+        for arguments in ({}, {"session_token": "bad-token"}, {"session_token": 123}):
+            with self.subTest(arguments=arguments):
+                message = self.call("auth_me", error=True, **arguments)
+                self.assertIn("auth_login", message)
+                self.assertIn("auth_register", message)
+        token = self.register("agent@example.test")["session_token"]
+        with self.client.app.state.db.write() as conn:
+            conn.execute("UPDATE sessions SET expires_at = 0")
+        for name in ("auth_me", "auth_logout"):
+            self.assertIn("auth_login", self.call(name, session_token=token, error=True))
+
+    def test_validation_and_provider_errors_do_not_echo_credentials(self):
+        self.assertIn("이메일", self.call("auth_register", email="invalid-email", password=PASSWORD, error=True))
+        self.assertIn("비밀번호", self.call("auth_register", email="test@example.test", password="short", error=True))
+        self.assertIn("비밀번호", self.call("auth_login", email="test@example.test", password="a" * 1025, error=True))
+        token = self.register("test@example.test")["session_token"]
+        secret = "submitted-secret"
+        with patch.object(self.client.app.state.card_service, "connect", side_effect=ProviderError(secret)):
+            message = self.call("cards_connect", session_token=token, issuer="0306", username="agent",
+                                password=secret, error=True)
+        self.assertNotIn(secret, message)
+        self.assertRegex(message, "[가-힣]")
+        self.assertNotIn(secret, self.call("cards_connect", session_token=token, issuer="0306",
+                                          username="agent", password=secret * 200, error=True))
+
+    def test_card_service_domain_errors(self):
+        token = self.register("card-errors@example.test")["session_token"]
+        for exception, expected in (
+            (InvalidCards("사용 가능한 카드를 선택해 주세요."), "사용 가능한 카드"),
+            (DisconnectPending(), "연결 해제"),
+            (SyncBusy(), "잠시 후"),
+            (ValueError("internal-error-details"), "입력값"),
+        ):
+            with self.subTest(exception=type(exception).__name__), patch.object(
+                self.client.app.state.card_service, "connect", side_effect=exception,
+            ):
+                message = self.call("cards_connect", session_token=token, issuer="0306", username="agent",
+                                    password="sample", error=True)
+                self.assertIn(expected, message)
+                self.assertNotIn("internal-error-details", message)
+
+    def test_all_tools_through_card_and_group_lifecycle(self):
+        owner = self.register("  OWNER@Example.Test  ", name="소유자")
+        self.assertEqual(owner["user"]["email"], "owner@example.test")
+        login = self.call("auth_login", email=" Owner@Example.Test ", password=PASSWORD)
+        self.assertEqual(login["user"], owner["user"])
+        self.assertNotEqual(login["session_token"], owner["session_token"])
+        self.assertNotIn("ledger_session", self.client.cookies)
+        auth = {"session_token": login["session_token"]}
+        self.assertEqual(self.call("auth_me", **auth), {"user": owner["user"]})
+        overview = self.call("cards_list", **auth)
+        self.assertEqual(overview["mode"], "mock")
+        self.assertEqual({item["code"] for item in overview["issuers"]}, ISSUER_CODES)
+        for issuer in overview["issuers"]:
+            self.assertTrue(issuer["help_url"].startswith("https://"))
+            self.assertTrue(issuer["help_note"].strip())
+
+        card = self.call("cards_connect", issuer="0304", username="sample-owner", password="sample", **auth)["cards"][0]
+        card_id = card["id"]
+        self.assertGreater(self.call("cards_register", card_ids=[card_id], **auth)["synced_count"], 0)
+        refresh = self.call("cards_refresh", issuer="0304", **auth)
+        self.assertEqual([item["issuer"] for item in refresh["results"]], ["0304"])
+        baseline = self.call("dashboard_personal", month="2026-12", **auth)
+        page = self.call("dashboard_personal", month="2026-12", limit=1, offset=1, **auth)
+        self.assertEqual((page["limit"], page["offset"], page["total"]), (1, 1, baseline["total"]))
+        self.assertEqual(page["transactions"], baseline["transactions"][1:2])
+        txn = page["transactions"][0]
+        filters = {"date": txn["occurred_on"], "q": txn["merchant"]}
+        self.assertTrue(self.call("dashboard_personal", **filters, **auth)["transactions"])
+        category = self.call("categories_list", **auth)["categories"][0]
+        changed = self.call("transaction_update_category", transaction_id=txn["id"], major_id=category["id"],
+                            minor_id=category["minors"][0]["id"], **auth)
+        self.assertEqual(changed["category_source"], "manual")
+        cleared = self.call("transaction_update_category", transaction_id=txn["id"], major_id=None, **auth)
+        self.assertIsNone(cleared["major_id"])
+
+        group_id = self.call("groups_create", name="공동 가계부", **auth)["group"]["id"]
+        code = self.call("groups_create_invite_code", group_id=group_id, **auth)["invite_code"]
+        guest = self.register("guest@example.test", name="구성원")
+        guest_auth = {"session_token": guest["session_token"]}
+        guest_card = self.call("cards_connect", issuer="0306", username="sample-guest", password="sample",
+                               **guest_auth)["cards"][0]
+        self.assertGreater(self.call("cards_register", card_ids=[guest_card["id"]], **guest_auth)["synced_count"], 0)
+        self.call("cards_unregister", card_id=guest_card["id"], **guest_auth)
+        self.call("cards_disconnect", issuer="0306", **guest_auth)
+        self.assertEqual(self.call("groups_join", invite_code=code.lower().replace("-", " "), **guest_auth)
+                         ["group"]["id"], group_id)
+        self.assertEqual(self.call("groups_list", **guest_auth)["groups"][0]["member_count"], 2)
+        owner_detail = self.call("groups_detail", group_id=group_id, **auth)
+        self.assertEqual(owner_detail["group"]["invite_code"], code)
+        self.assertEqual({member["email"] for member in owner_detail["members"]},
+                         {"owner@example.test", "guest@example.test"})
+        guest_detail = self.call("groups_detail", group_id=group_id, **guest_auth)
+        self.assertIsNone(guest_detail["group"]["invite_code"])
+        self.assertEqual({member.get("email") for member in guest_detail["members"]}, {None, "guest@example.test"})
+
+        owner_id, guest_id = owner["user"]["id"], guest["user"]["id"]
+        guest_personal = self.call("dashboard_personal", month="2026-12", **guest_auth)
+        shared = self.call("dashboard_group", group_id=group_id, month="2026-12", **guest_auth)
+        self.assertEqual({txn["owner_id"] for txn in shared["transactions"]}, {owner_id, guest_id})
+        self.assertEqual(shared["total"], baseline["total"] + guest_personal["total"])
+        self.assertTrue(all("email" not in member for member in shared["members"]))
+        self.assertTrue(self.call("groups_remove_member", group_id=group_id, user_id=guest_id, **auth)["ok"])
+        self.assertIsNone(self.call("groups_detail", group_id=group_id, **auth)["group"]["invite_code"])
+        self.call("groups_join", invite_code=code, error=True, **guest_auth)
+        self.call("dashboard_group", group_id=group_id, error=True, **guest_auth)
+        self.assertTrue(self.call("groups_leave", group_id=group_id, **auth)["ok"])
+        self.assertEqual(self.call("groups_list", **auth), {"groups": []})
+
+        self.assertTrue(self.call("cards_unregister", card_id=card_id, **auth)["ok"])
+        self.assertTrue(self.call("cards_disconnect", issuer="0304", **auth)["ok"])
+        # Retained legacy issuers outside the 7-issuer connect list can still be disconnected via MCP.
+        self.assertTrue(self.call("cards_disconnect", issuer="0302", **auth)["ok"])
+        self.assertEqual(self.call("auth_logout", **auth), {"ok": True})
+        self.assertIn("auth_login", self.call("auth_me", error=True, **auth))
+
+    def test_mcp_at_asgi_root_path(self):
+        client = self.make_client(root_path="/cardy", public_origin="https://cardy.example.test", mcp_api_key="root-key")
+        self.assert_json(client.post("/cardy/mcp", json=rpc("ping"),
+                                     headers={"Origin": "https://cardy.example.test"}), 401)
+        response = client.post("/cardy/mcp", json=rpc("ping"),
+                               headers={"Origin": "https://cardy.example.test", "X-MCP-API-Key": "root-key"})
+        self.assertEqual(self.assert_json(response)["result"], {})

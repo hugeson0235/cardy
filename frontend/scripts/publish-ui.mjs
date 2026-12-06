@@ -12,13 +12,6 @@ const staging = await mkdtemp(join(destination, ".ui-"))
 try {
   // Publish hashed assets first so the new entry page can be swapped in atomically.
   await cp(assets, join(destination, "ui"), { recursive: true, force: false })
-  const brand = join(bundle, "static", "brand")
-  if (await stat(brand).catch((error) => {
-    if (error.code !== "ENOENT") throw error
-    return null
-  })) {
-    await cp(brand, join(destination, "brand"), { recursive: true })
-  }
   await cp(join(bundle, "index.html"), join(staging, "index.html"))
   await rename(join(staging, "index.html"), join(destination, "ui-index.html"))
 } finally {

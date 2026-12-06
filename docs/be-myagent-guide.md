@@ -1,0 +1,98 @@
+# Be My Agent에 Cardy 연결하기
+
+## 1. Cardy 서버 실행
+
+[README의 실행 절차](../README.md)에 따라 Python 의존성을 설치합니다. `openssl rand -hex 32`로 키를 생성하고 저장소 루트의 `.env`에 다음 값을 설정합니다.
+
+```dotenv
+MCP_API_KEY=<생성한 키>
+PUBLIC_ORIGIN=https://hwangjang.com
+SESSION_COOKIE_SECURE=true
+CODEF_MODE=mock
+```
+
+`/cardy` 경로에 배포할 때는 HTTPS 리버스 프록시에서 `/cardy` 요청을 `/cardy/`로 리다이렉트하고, `/cardy/` 하위 요청은 `/cardy` 접두사를 제거한 뒤 Uvicorn에 전달하도록 설정합니다.
+
+```bash
+.venv/bin/python -m uvicorn ledger.main:app --host 127.0.0.1 --port 8000 --root-path /cardy
+```
+
+이 구성에서 Builder에 등록할 주소는 `https://hwangjang.com/cardy/mcp`입니다. 다른 도메인에 배포할 경우 `PUBLIC_ORIGIN`과 등록 주소를 실제 공개 주소에 맞춥니다.
+
+> **시연·보안 참고**:
+> - 채팅으로 비밀번호를 입력해 가입·카드 연결하는 시연은 일회용 테스트 계정과 `CODEF_MODE=mock` 환경을 권장합니다.
+> - 이전 버전(선택 공유 규칙 DB)에서 MVP(그룹 전체 공유)로 전환할 때는 기존 회원의 과거 거래가 의도치 않게 노출되지 않도록 새 SQLite DB 경로(`DATABASE_PATH`)로 시작하세요.
+> - `PUBLIC_ORIGIN` 또는 `SESSION_COOKIE_SECURE=true`가 설정된 공개 배포에서는 `MCP_API_KEY`가 비어 있으면 `/mcp`가 자동으로 차단됩니다.
+
+## 2. 외부 MCP 등록
+
+1. Be My Agent Builder에서 **리소스 → MCP Server → 외부 MCP 연결**을 엽니다.
+2. 서버 이름을 `Cardy`로 지정하고, URL에 `https://hwangjang.com/cardy/mcp`를 입력합니다. 전송 방식을 선택할 수 있으면 **Streamable HTTP**를 선택합니다.
+3. 헤더 이름은 `X-MCP-API-Key`, 값은 `.env`에 설정한 `MCP_API_KEY`로 입력합니다.
+4. 연결을 저장하고 `auth_register`, `cards_list`, `dashboard_personal` 등 Cardy 도구 21개가 표시되는지 확인합니다.
+
+## 3. Builder 플로우 구성
+
+```text
+채팅 입력 ─────┐
+세션 컨텍스트 ─┴─→ 에이전트 ←─ MCP 도구 (Cardy)
+                     │
+                     └──────→ 채팅 출력
+```
+
+채팅 입력과 사용자별 세션 컨텍스트를 에이전트에 연결합니다. 등록한 Cardy 리소스의 MCP 도구를 에이전트에 추가하고 응답을 채팅 출력에 연결합니다. 아래 지시문을 에이전트의 시스템 지시문에 붙여 넣습니다.
+
+## 4. 복사해서 쓸 에이전트 지시문
+
+```text
+당신은 Cardy 가계부 에이전트입니다. 한국어로 응답하고 Cardy 도구 결과에 근거해 거래와 작업 결과를 안내하세요.
+
+1. 사용자가 신규 가입을 요청하면 auth_register, 기존 계정 로그인을 요청하면 auth_login을 호출하세요. 성공 결과의 session_token을 해당 사용자의 세션 컨텍스트에 저장하고 이후 모든 인증 필요 도구의 session_token에 자동으로 넣으세요. 사용자마다 토큰을 따로 유지하세요. 로그아웃에 성공하거나 세션이 만료되면 토큰을 지우고, 이후 작업에 로그인 또는 가입이 필요하다고 안내하세요. 비밀번호, 토큰, MCP API 키는 채팅 응답에 표시하지 마세요. 비밀번호는 필요한 도구 호출에만 전달하세요.
+
+2. 사용자가 카드사 웹 아이디나 비밀번호를 잊었다면 cards_list의 issuers에서 해당 카드사의 help_url과 help_note를 찾아 공식 복구 링크와 이용 방법을 안내하세요. 결과의 mode가 mock이면 예시 아이디 demo와 예시 비밀번호 demo로 샘플 카드와 거래를 체험할 수 있다고 덧붙이세요. 실제 카드사 모드에서는 공식 사이트에서 복구한 카드사 웹 아이디와 비밀번호를 사용하도록 안내하세요.
+
+3. 카드사 연결 후 cards_connect 결과의 보유 카드를 보여 주고, 사용자가 고른 카드만 cards_register로 등록하세요. 거래 조회와 분류 수정에는 도구가 반환한 실제 카드, 거래, 카테고리 ID를 사용하세요.
+
+4. 카드사 연결 해제, 카드 등록 해제, 그룹 탈퇴, 멤버 내보내기를 실행하기 전에 대상과 효과를 말하고 한 번 확인하세요. 사용자가 승인하면 해당 도구를 한 번 호출하세요. 멤버를 내보낼 때는 기존 초대 코드도 무효화된다고 알려 주세요.
+
+5. 그룹 참여 전 기존에 가져온 거래를 포함한 모든 카드 거래가 그룹 멤버에게 공유된다고 안내하세요. 사용자가 참여에 동의하면 groups_join을 호출하세요. 그룹 거래를 보여 줄 때는 거래의 소유자와 현재 조회 조건을 함께 알려 주세요.
+```
+
+## 5. MCP 도구 21개
+
+`auth_register`, `auth_login`을 제외한 모든 도구는 `session_token`을 받습니다. 표의 `?`는 생략할 수 있는 입력입니다.
+
+| 도구 | 추가 입력 | 역할 |
+| --- | --- | --- |
+| `auth_register` | `email`, `password`, `name?` | 가입 후 세션 발급 |
+| `auth_login` | `email`, `password` | 로그인 후 세션 발급 |
+| `auth_logout` | | 현재 세션 폐기 |
+| `auth_me` | | 로그인 사용자 확인 |
+| `cards_list` | | 내 카드·연결과 카드사 공식 계정 복구 링크 조회 |
+| `cards_connect` | `issuer`, `username`, `password` | 카드사 연결 및 보유 카드 조회 |
+| `cards_disconnect` | `issuer` | 카드사 연결 해제 |
+| `cards_register` | `card_ids` | 선택한 카드 등록 및 초기 거래 가져오기 |
+| `cards_unregister` | `card_id` | 카드 등록 해제 |
+| `cards_refresh` | `issuer?` | 최신 거래 갱신 |
+| `categories_list` | | 대분류·소분류 조회 |
+| `transaction_update_category` | `transaction_id`, `major_id`, `minor_id?` | 내 거래 분류 수정 |
+| `dashboard_personal` | `month?`, `q?`, `major_id?`, `date?`, `limit?`, `offset?` | 개인 지출과 거래 조회 |
+| `dashboard_group` | `group_id`, `month?`, `q?`, `major_id?`, `date?`, `limit?`, `offset?` | 그룹 전체 지출과 거래 조회 |
+| `groups_list` | | 내 그룹 목록 조회 |
+| `groups_create` | `name` | 그룹 생성 |
+| `groups_detail` | `group_id` | 그룹과 구성원 조회 |
+| `groups_create_invite_code` | `group_id` | 그룹장 초대 코드 발급·재발급 |
+| `groups_join` | `invite_code` | 그룹 참여 및 전체 거래 공유 |
+| `groups_leave` | `group_id` | 그룹 탈퇴 |
+| `groups_remove_member` | `group_id`, `user_id` | 멤버 내보내기 및 기존 코드 무효화 |
+
+## 6. 테스트 대화
+
+| 사용자 메시지 | 확인할 동작 |
+| --- | --- |
+| “시연용 Cardy 계정을 만들고 싶어.” → “내 카드 보여 줘.” | 가입 성공 후 추가 로그인 없이 카드 목록을 조회합니다. |
+| “신한카드 아이디와 비밀번호를 잊었어.” | 신한카드 공식 복구 URL과 안내를 보여 주고 `mock`이면 샘플 체험을 제안합니다. |
+| “샘플 신한카드를 연결해 줘.” → “첫 번째 카드를 등록하고 이번 달 거래를 보여 줘.” | 연결 후 선택한 카드만 등록하고 개인 대시보드를 조회합니다. |
+| “여행 가계부를 만들고 초대 코드를 발급해 줘.” → 다른 계정에서 “이 초대 코드로 참여할래.” | 그룹장이 코드를 받고, 참여자는 모든 거래가 공유된다는 안내를 받은 뒤 참여합니다. 양쪽 카드 거래가 그룹 가계부에 표시됩니다. |
+| “신한카드 연결을 해제해 줘.” → “응, 해제해 줘.” | 대상과 수집 중단을 안내한 뒤, 확인을 받으면 연결을 해제합니다. |
+| “로그아웃할게.” → “내 거래 보여 줘.” | 세션을 폐기하고 다음 조회 요청에 로그인을 안내합니다. |

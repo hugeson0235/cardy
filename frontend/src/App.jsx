@@ -1,568 +1,216 @@
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
-import {
-  createGroupsCoordinator,
-  createSessionCoordinator,
-  deriveAppRouteState,
-  isSameSessionScope,
-  resolveAuthUpdateKind,
-  shouldFocusWorkArea,
-  shouldRedirectAuthLanding,
-} from "./app-utils.js"
-import { request } from "./core/client.js"
-import { carriesAccountHistory, currentRoute, routeTarget } from "./core/navigation.js"
-import { accountUpdateKey, announceAccountUpdate, safeCurrentRoute } from "./core/session.js"
-import Account, { Verification } from "./features/auth/index.jsx"
-import Cards from "./features/cards/index.jsx"
-import { GroupDirectory, GroupSpace, Invitation } from "./features/groups/index.jsx"
-import Dashboard from "./features/ledger/index.jsx"
-import Settings from "./features/settings/index.jsx"
-import { AppShell } from "./ui/AppShell.jsx"
-import { Brand } from "./ui/Brand.jsx"
-import { buttonVariants } from "./ui/Button.jsx"
-import { ErrorState, ScreenSkeleton } from "./ui/Feedback.jsx"
-import { cn } from "./ui/cn.js"
+import { useEffect, useState } from "react"
+import { BookOpen, CreditCard, LogOut, Menu, Settings, Users, Wallet, X } from "lucide-react"
+import { getGroups, getSession, logout } from "./api.js"
+import AuthPage from "./pages/AuthPage.jsx"
+import CardsPage from "./pages/CardsPage.jsx"
+import GroupsPage from "./pages/GroupsPage.jsx"
+import LedgerPage from "./pages/LedgerPage.jsx"
 
-function subscribeVisibility(callback) {
-  if (typeof document === "undefined") return () => {}
-  document.addEventListener("visibilitychange", callback)
-  return () => document.removeEventListener("visibilitychange", callback)
+function currentPage() {
+  const hash = window.location.hash.slice(1)
+  if (/^(group|groups)\/[1-9]\d*$/.test(hash)) return hash
+  if (hash === "cards" || hash === "groups") return hash
+  return "ledger"
 }
 
-function getVisibilitySnapshot() {
-  return typeof document === "undefined" ? true : !document.hidden
-}
-
-function getVisibilityServerSnapshot() {
-  return true
-}
-
-function RouteRecovery({ destination, navigate, signedIn = false }) {
+function NavLink({ icon: Icon, page, active, onClick, children }) {
   return (
-    <section className="grid justify-items-start gap-3 rounded-[var(--radius-panel)] border border-border bg-surface p-6 sm:p-8">
-      <h1 className="text-[24px] leading-tight font-bold tracking-[-0.03em] text-ink">
-        페이지를 찾을 수 없어요
-      </h1>
-      <p className="text-sm leading-relaxed text-ink-secondary">
-        {signedIn
-          ? "주소를 다시 확인하거나 내 가계부로 이동해 주세요."
-          : "받은 링크를 다시 확인하거나 로그인해 주세요."}
-      </p>
-      <a
-        href={`#${destination}`}
-        onClick={(event) => {
-          if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-          event.preventDefault()
-          navigate(destination)
-        }}
-        className={cn(buttonVariants({ variant: "primary" }), "mt-1")}
-      >
-        {signedIn ? "내 가계부로 가기" : "로그인"}
-      </a>
-    </section>
+    <a className="nav-link" href={`#${page}`} aria-current={active ? "page" : undefined} onClick={onClick}>
+      <Icon size={17} aria-hidden="true" />
+      <span className="truncate">{children}</span>
+    </a>
   )
 }
 
-/**
- * Root Cardy application orchestrating session lifecycle, cross-tab sync, hash routing, and AppShell views.
- */
-export default function Application() {
-  const [route, setRoute] = useState(currentRoute)
-  const [sessionState, setSessionState] = useState({ user: undefined, generation: 0 })
-  const [verifyDelivery, setVerifyDelivery] = useState(null)
+function Workspace({ user, onSignOut }) {
+  const [page, setPage] = useState(currentPage)
+  const [drawer, setDrawer] = useState(false)
   const [groups, setGroups] = useState([])
-  const [issue, setIssue] = useState("")
-  const [notice, setNotice] = useState(null)
+  const [groupRevision, setGroupRevision] = useState(0)
+  const [groupError, setGroupError] = useState("")
   const [signingOut, setSigningOut] = useState(false)
-  const [ledgerDestination, setLedgerDestination] = useState("/ledger")
+  const [signOutError, setSignOutError] = useState("")
 
-  const visible = useSyncExternalStore(
-    subscribeVisibility,
-    getVisibilitySnapshot,
-    getVisibilityServerSnapshot,
-  )
-
-  const surfaceFocusedRef = useRef("")
-  const lastFocusedMainRef = useRef(null)
-  const workAreaRef = useRef(null)
-  const sessionRef = useRef({ user: undefined, generation: 0 })
-  const mountedRef = useRef(true)
-  const visibleRef = useRef(visible)
-  const sessionCoordinatorRef = useRef(null)
-  const groupsCoordinatorRef = useRef(null)
-
-  const { user, generation: renderedGeneration } = sessionState
-  const userId = user?.id
-  const historyScope = user?.history_scope
-  const verified = user?.email_verified !== false
-  const scopeStateRef = useRef({ userId, verified, historyScope })
-
-  const notify = useCallback((message) => {
-    if (typeof message === "string") setNotice({ message })
-    else if (message?.message) setNotice(message)
-  }, [])
-
-  const navigate = useCallback((target, { replace = false, scroll = true } = {}) => {
-    const url = new URL(location.href)
-    url.searchParams.delete("invite")
-    url.hash = target
-    if (url.href === location.href) return
-    const previous = currentRoute()
-    const state = replace
-      ? { ...history.state }
-      : { cardyPrevious: routeTarget(previous.path, previous.search) }
-    const activeScope = sessionRef.current.user?.history_scope
-    if (activeScope && carriesAccountHistory(target.split("?", 1)[0])) {
-      state.cardyOwner = activeScope
-    } else {
-      delete state.cardyOwner
+  useEffect(() => {
+    function onHashChange() {
+      setPage(currentPage())
+      setDrawer(false)
+      window.scrollTo(0, 0)
     }
-    history[replace ? "replaceState" : "pushState"](state, "", url)
-    setRoute(currentRoute())
-    if (scroll) window.scrollTo(0, 0)
+    window.addEventListener("hashchange", onHashChange)
+    return () => window.removeEventListener("hashchange", onHashChange)
   }, [])
 
-  const isLiveVisible = useCallback(() => {
-    if (typeof document !== "undefined" && document.hidden) return false
-    return visibleRef.current
-  }, [])
-
-  const getGroupsCoordinator = useCallback(() => {
-    if (!groupsCoordinatorRef.current) {
-      groupsCoordinatorRef.current = createGroupsCoordinator({
-        requestFn: request,
-        isVisible: isLiveVisible,
-        isMounted: () => mountedRef.current,
-        isSigningOut: () => Boolean(sessionCoordinatorRef.current?.getState().signingOut),
-        getSession: () => sessionRef.current,
-        setGroups,
+  useEffect(() => {
+    const controller = new AbortController()
+    getGroups(controller.signal)
+      .then(({ groups }) => {
+        setGroups(groups)
+        setGroupError("")
       })
-    }
-    return groupsCoordinatorRef.current
-  }, [isLiveVisible])
-
-  const applyUser = useCallback(
-    (next) => {
-      const prevUser = sessionRef.current.user
-      const previousId = prevUser?.id
-      const identityChanged = !isSameSessionScope(prevUser, next)
-      const nextGeneration = identityChanged
-        ? sessionRef.current.generation + 1
-        : sessionRef.current.generation
-
-      sessionRef.current = { user: next, generation: nextGeneration }
-
-      if (identityChanged) {
-        getGroupsCoordinator().reset()
-        setVerifyDelivery(null)
-        setNotice(null)
-        setLedgerDestination("/ledger")
-        surfaceFocusedRef.current = ""
-        lastFocusedMainRef.current = null
-      }
-
-      if (previousId || next !== undefined) {
-        const nextRoute = safeCurrentRoute(next?.history_scope, {
-          reset: previousId != null && identityChanged,
-        })
-        setRoute((current) =>
-          current.path === nextRoute.path && current.search === nextRoute.search ? current : nextRoute,
-        )
-      }
-
-      setSessionState({ user: next, generation: nextGeneration })
-    },
-    [getGroupsCoordinator],
-  )
-
-  const getSessionCoordinator = useCallback(() => {
-    if (!sessionCoordinatorRef.current) {
-      sessionCoordinatorRef.current = createSessionCoordinator({
-        requestFn: request,
-        isVisible: isLiveVisible,
-        getSession: () => sessionRef.current,
-        applyUser,
-        setIssue,
-        setSigningOut,
-        announceUpdate: announceAccountUpdate,
-        navigate,
-        notify,
-        onLogoutStart: () => getGroupsCoordinator().reset(),
+      .catch((error) => {
+        if (!controller.signal.aborted) setGroupError(error.message)
       })
-    }
-    return sessionCoordinatorRef.current
-  }, [applyUser, getGroupsCoordinator, isLiveVisible, navigate, notify])
+    return () => controller.abort()
+  }, [groupRevision])
 
-  useEffect(() => {
-    scopeStateRef.current = { userId, verified, historyScope }
-  }, [userId, verified, historyScope])
-
-  useEffect(() => {
-    mountedRef.current = true
-    const sessionCoordinator = getSessionCoordinator()
-    const groupsCoordinator = getGroupsCoordinator()
-    sessionCoordinator.resetMount()
-    return () => {
-      mountedRef.current = false
-      sessionCoordinator.dispose()
-      groupsCoordinator.abort()
-    }
-  }, [getGroupsCoordinator, getSessionCoordinator])
-
-  useEffect(() => {
-    visibleRef.current = visible
-    const sessionCoordinator = getSessionCoordinator()
-    const groupsCoordinator = getGroupsCoordinator()
-    if (!visible) {
-      groupsCoordinator.abort({ markPendingIfActive: true })
-    }
-    sessionCoordinator.handleVisibilityChange()
-    return () => {
-      sessionCoordinator.abortUserRequest()
-    }
-  }, [visible, getGroupsCoordinator, getSessionCoordinator])
-
-  useEffect(() => {
-    const sessionCoordinator = getSessionCoordinator()
-    const groupsCoordinator = getGroupsCoordinator()
-
-    const onVisibilityChange = () => {
-      visibleRef.current = typeof document === "undefined" ? true : !document.hidden
-      if (!visibleRef.current) {
-        sessionCoordinator.handleVisibilityChange()
-        groupsCoordinator.handleVisibilityChange(scopeStateRef.current)
-      }
-    }
-    const verifyVisibleSession = () => {
-      if (isLiveVisible()) {
-        sessionCoordinator.handleFocusOrPageshow()
-      }
-    }
-    const restoreSession = (event) => {
-      if (event.persisted) verifyVisibleSession()
-    }
-    const otherTabChanged = (event) => {
-      if (event.key !== accountUpdateKey() || !event.newValue) return
-      sessionCoordinator.handleStorageValue(event.newValue)
-    }
-
-    document.addEventListener("visibilitychange", onVisibilityChange)
-    window.addEventListener("focus", verifyVisibleSession)
-    window.addEventListener("pageshow", restoreSession)
-    window.addEventListener("storage", otherTabChanged)
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibilityChange)
-      window.removeEventListener("focus", verifyVisibleSession)
-      window.removeEventListener("pageshow", restoreSession)
-      window.removeEventListener("storage", otherTabChanged)
-    }
-  }, [getGroupsCoordinator, getSessionCoordinator, isLiveVisible])
-
-  const back = useCallback(
-    (fallback = "/ledger") => {
-      if (history.state?.cardyPrevious) history.back()
-      else navigate(fallback, { replace: true })
-    },
-    [navigate],
-  )
-
-  useEffect(() => {
-    const onRoute = () => setRoute(safeCurrentRoute(sessionRef.current.user?.history_scope))
-    window.addEventListener("popstate", onRoute)
-    window.addEventListener("hashchange", onRoute)
-    return () => {
-      window.removeEventListener("popstate", onRoute)
-      window.removeEventListener("hashchange", onRoute)
-    }
-  }, [])
-
-  useEffect(() => {
-    const groupsCoordinator = getGroupsCoordinator()
-    if (!userId || !verified || !visible) {
-      groupsCoordinator.abort({ markPendingIfActive: !visible && Boolean(userId && verified) })
-      return undefined
-    }
-    groupsCoordinator.refresh({ userId, verified, historyScope })
-    return () => {
-      groupsCoordinator.abort()
-    }
-  }, [userId, verified, historyScope, visible, route.path, getGroupsCoordinator])
-
-  const handleGroupChanged = useCallback(() => {
-    getGroupsCoordinator().refresh(scopeStateRef.current)
-  }, [getGroupsCoordinator])
-
-  useEffect(() => {
-    if (historyScope && carriesAccountHistory(route.path) && history.state?.cardyOwner !== historyScope) {
-      history.replaceState({ ...history.state, cardyOwner: historyScope }, "", location.href)
-    }
-    if (userId && route.path.startsWith("/ledger")) {
-      setLedgerDestination(routeTarget("/ledger", route.search))
-    }
-  }, [userId, historyScope, route.path, route.search])
-
-  useEffect(() => {
-    if (!notice) return undefined
-    const timer = setTimeout(() => setNotice(null), 4800)
-    return () => clearTimeout(timer)
-  }, [notice])
-
-  const loadUser = useCallback(
-    (blocking = true) => getSessionCoordinator().loadUser(blocking),
-    [getSessionCoordinator],
-  )
-
-  const clearSession = useCallback(
-    () => getSessionCoordinator().clearSession(),
-    [getSessionCoordinator],
-  )
-
-  const logout = useCallback(
-    (options) => getSessionCoordinator().logout(options),
-    [getSessionCoordinator],
-  )
-
-  const onAuth = useCallback(
-    (result, delivery) => {
-      const value = result.user ?? result
-      const kind = resolveAuthUpdateKind(sessionRef.current.user, value)
-      getSessionCoordinator().beginExternalAuth(value)
-      announceAccountUpdate(kind)
-      setVerifyDelivery(delivery ?? result.verification ?? null)
-
-      const live = currentRoute()
-      const liveState = deriveAppRouteState({ path: live.path, search: live.search, user: value })
-      if (
-        value.email_verified !== false &&
-        liveState.authLanding &&
-        !liveState.verificationToken
-      ) {
-        navigate(liveState.verifyNext, { replace: true })
-      }
-    },
-    [getSessionCoordinator, navigate],
-  )
-
-  const onSessionAccountChange = useCallback(
-    (result) => {
-      const value = result?.user ?? result
-      if (!value) return false
-      const current = sessionRef.current
-      if (
-        current.generation !== renderedGeneration ||
-        !isSameSessionScope(current.user, value)
-      ) {
-        return false
-      }
-      onAuth(result)
-      return true
-    },
-    [renderedGeneration, onAuth],
-  )
-
-  const { path, search } = route
-  const routeState = deriveAppRouteState({ path, search, user, groups })
-  const {
-    verificationToken,
-    invited,
-    invitation,
-    verifyNext,
-    groupId,
-    transactionId,
-    active,
-    accountSurface,
-    authLanding,
-    pageKey,
-    pageLabel,
-    documentTitle,
-    emailToken,
-  } = routeState
-
-  const shellMounted = Boolean(
-    !issue &&
-      user !== undefined &&
-      user?.id &&
-      !accountSurface &&
-      !verificationToken &&
-      verified,
-  )
-
-  useEffect(() => {
-    document.title = documentTitle
-  }, [documentTitle])
-
-  useEffect(() => {
-    if (shouldRedirectAuthLanding({ userId, verified, authLanding, verificationToken })) {
-      navigate(verifyNext, { replace: true })
-    }
-  }, [authLanding, navigate, userId, verified, verificationToken, verifyNext])
-
-  useEffect(() => {
-    if (!shellMounted) {
-      surfaceFocusedRef.current = ""
-      lastFocusedMainRef.current = null
-      return
-    }
-    const currentMain = workAreaRef.current
-    if (
-      !shouldFocusWorkArea({
-        shellMounted,
-        currentMain,
-        lastFocusedMain: lastFocusedMainRef.current,
-        previousFocusedPath: surfaceFocusedRef.current,
-        path,
-        transactionId,
-      })
-    ) {
-      return
-    }
-    surfaceFocusedRef.current = path
-    lastFocusedMainRef.current = currentMain
-    currentMain.focus({ preventScroll: true })
-  }, [shellMounted, path, transactionId])
-
-  if (issue) {
-    return (
-      <main className="mx-auto grid min-h-dvh w-full max-w-[560px] content-center gap-5 px-5 py-10">
-        <div className="justify-self-start">
-          <Brand />
-        </div>
-        <ErrorState message={issue} retry={() => loadUser(true)} />
-      </main>
-    )
+  function reloadGroups() {
+    setGroupRevision((value) => value + 1)
   }
+
+  function closeDrawer() {
+    setDrawer(false)
+  }
+
+  async function signOut() {
+    setSigningOut(true)
+    setSignOutError("")
+    try {
+      await logout()
+      window.location.hash = "ledger"
+      onSignOut()
+    } catch (error) {
+      setSignOutError(error.message)
+      setSigningOut(false)
+    }
+  }
+
+  const [section, id] = page.split("/")
+  const group = groups.find((group) => String(group.id) === id)
+  const pageLabel = { ledger: "내 가계부", cards: "카드 관리", groups: "그룹 관리" }
+  const title = section === "group" ? group?.name ?? "그룹 가계부" : pageLabel[section]
+
+  return (
+    <div className="workspace">
+      <a className="skip-link" href="#main-content" onClick={(event) => {
+        event.preventDefault()
+        document.getElementById("main-content").focus()
+      }}>본문으로 건너뛰기</a>
+      {drawer && <button className="drawer-backdrop" type="button" onClick={closeDrawer} aria-label="메뉴 닫기" />}
+      <aside id="workspace-sidebar" className="sidebar" data-open={drawer} aria-label="서비스 메뉴"
+        onKeyDown={(event) => { if (event.key === "Escape") closeDrawer() }}>
+        <div className="flex items-center justify-between px-2 pt-1">
+          <a className="brand" href="#ledger" onClick={closeDrawer}>
+            <span className="brand-icon"><Wallet size={18} aria-hidden="true" /></span>
+            Cardy
+          </a>
+          <button type="button" className="icon-button md:hidden" onClick={closeDrawer} aria-label="메뉴 닫기">
+            <X size={18} />
+          </button>
+        </div>
+
+        <nav className="mt-10 min-h-0 flex-1 overflow-y-auto" aria-label="가계부 메뉴">
+          <div className="space-y-1">
+            <NavLink icon={BookOpen} page="ledger" active={section === "ledger"} onClick={closeDrawer}>내 가계부</NavLink>
+            <NavLink icon={CreditCard} page="cards" active={section === "cards"} onClick={closeDrawer}>카드 관리</NavLink>
+          </div>
+          <div className="mt-8 space-y-1">
+            <h2 className="mb-2 px-3 text-xs font-semibold text-muted">그룹</h2>
+            {groups.map((group) => (
+              <NavLink key={group.id} icon={Users} page={`group/${group.id}`}
+                active={page === `group/${group.id}`} onClick={closeDrawer}>
+                {group.name}
+              </NavLink>
+            ))}
+            <NavLink icon={Settings} page="groups" active={section === "groups"} onClick={closeDrawer}>
+              그룹 관리 및 참여
+            </NavLink>
+            {groupError && (
+              <button type="button" className="mx-3 my-2 text-xs text-accent underline" onClick={reloadGroups}>
+                그룹 목록 다시 불러오기
+              </button>
+            )}
+          </div>
+        </nav>
+
+        <div className="mt-6 border-t border-line pt-4">
+          <div className="flex items-center gap-2.5 px-1">
+            <span className="avatar" aria-hidden="true">{Array.from(user.name)[0]}</span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold">{user.name}</p>
+              <p className="truncate text-xs text-muted" title={user.email}>{user.email}</p>
+            </div>
+            <button className="icon-button shrink-0" title="로그아웃" aria-label="로그아웃"
+              type="button" onClick={signOut} disabled={signingOut}>
+              <LogOut size={17} />
+            </button>
+          </div>
+          {signOutError && <p className="mt-2 text-xs text-danger" role="alert">{signOutError}</p>}
+        </div>
+      </aside>
+
+      <div className="min-w-0">
+        <header className="workspace-header">
+          <button className="icon-button md:hidden" type="button" aria-label="메뉴 열기"
+            aria-expanded={drawer} aria-controls="workspace-sidebar" onClick={() => setDrawer(true)}>
+            <Menu size={20} />
+          </button>
+          <div className="min-w-0 truncate text-[13px] text-muted">
+            <span>Cardy</span>
+            <span className="mx-2.5 text-slate-300" aria-hidden="true">/</span>
+            <span className="font-medium text-ink">{title}</span>
+          </div>
+        </header>
+        <main className="page" id="main-content" tabIndex={-1}>
+          {(section === "ledger" || section === "group") && (
+            <LedgerPage key={page} groupId={id} groupName={group?.name} onAccessLost={reloadGroups} />
+          )}
+          {section === "cards" && <CardsPage />}
+          {section === "groups" && (
+            <GroupsPage groupId={id} groups={groups} userId={user.id} onGroupsChange={reloadGroups} />
+          )}
+        </main>
+      </div>
+    </div>
+  )
+}
+
+export default function App() {
+  const [user, setUser] = useState(undefined)
+  const [error, setError] = useState("")
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getSession(controller.signal)
+      .then(({ user }) => setUser(user))
+      .catch((error) => {
+        if (!controller.signal.aborted) setError(error.message)
+      })
+    return () => controller.abort()
+  }, [attempt])
+
+  useEffect(() => {
+    function syncSession() {
+      if (document.visibilityState === "hidden") return
+      getSession().then(({ user: next }) => {
+        setUser((current) => (current?.id === next?.id ? current : next))
+      }).catch(() => {})
+    }
+    window.addEventListener("focus", syncSession)
+    document.addEventListener("visibilitychange", syncSession)
+    return () => {
+      window.removeEventListener("focus", syncSession)
+      document.removeEventListener("visibilitychange", syncSession)
+    }
+  }, [])
 
   if (user === undefined) {
     return (
-      <main className="mx-auto grid min-h-dvh w-full max-w-[560px] content-center gap-5 px-5 py-10">
-        <div className="justify-self-start">
-          <Brand />
-        </div>
-        <ScreenSkeleton title="계정을 확인하는 중" />
+      <main className="grid min-h-dvh place-items-center p-6">
+        {error ? (
+          <div className="panel max-w-sm text-center">
+            <p className="text-sm text-danger" role="alert">{error}</p>
+            <button className="button mt-4" type="button" onClick={() => {
+              setError("")
+              setAttempt((value) => value + 1)
+            }}>다시 시도</button>
+          </div>
+        ) : <p className="text-sm text-muted" role="status">로그인 상태를 확인하고 있어요.</p>}
       </main>
     )
   }
 
-  if (!userId && active === "/not-found") {
-    return (
-      <main className="mx-auto grid min-h-dvh w-full max-w-[560px] content-center gap-5 px-5 py-10">
-        <div className="justify-self-start">
-          <Brand />
-        </div>
-        <RouteRecovery destination="/login" navigate={navigate} />
-      </main>
-    )
-  }
-
-  if (!user?.id || accountSurface) {
-    return (
-      <Account
-        path={path}
-        search={search}
-        navigate={navigate}
-        onAuth={onAuth}
-        invitation={invitation}
-        verificationToken={verificationToken}
-        onReset={clearSession}
-        user={user}
-      />
-    )
-  }
-
-  if (verificationToken || !verified) {
-    return (
-      <Verification
-        key={verificationToken || "pending"}
-        user={user}
-        verificationToken={verificationToken}
-        onVerified={(account) => {
-          if (onSessionAccountChange(account)) navigate(verifyNext, { replace: true })
-        }}
-        onAccountChange={onSessionAccountChange}
-        navigate={navigate}
-        verifyNext={verifyNext}
-        invitation={invitation}
-        delivery={verifyDelivery}
-        onLogout={(reportError) => logout({ stay: true, reportError })}
-      />
-    )
-  }
-
-  return (
-    <AppShell
-      key={historyScope || userId}
-      user={user}
-      active={active}
-      groupId={groupId}
-      groups={groups}
-      ledgerDestination={ledgerDestination}
-      pageLabel={pageLabel}
-      notice={notice}
-      onDismissNotice={() => setNotice(null)}
-      navigate={navigate}
-      workAreaRef={workAreaRef}
-    >
-      <Fragment key={`${historyScope || userId}:${pageKey}`}>
-        {invited ? (
-          <Invitation
-            token={invited}
-            user={user}
-            navigate={navigate}
-            notify={notify}
-            onSwitchAccount={() => logout({ stay: true })}
-          />
-        ) : groupId ? (
-          <GroupSpace
-            groupId={groupId}
-            user={user}
-            navigate={navigate}
-            notify={notify}
-            back={back}
-            routeSearch={search}
-            transactionId={transactionId}
-            onGroupChanged={handleGroupChanged}
-          />
-        ) : active === "/groups" ? (
-          <GroupDirectory
-            navigate={navigate}
-            notify={notify}
-            onGroupChanged={handleGroupChanged}
-          />
-        ) : active === "/cards" ? (
-          <Cards
-            route={path}
-            search={search}
-            navigate={navigate}
-            back={back}
-            notify={notify}
-            user={user}
-          />
-        ) : active === "/settings" ? (
-          <Settings
-            user={user}
-            onUserChange={onSessionAccountChange}
-            navigate={navigate}
-            onAccountDeleted={() => {
-              clearSession()
-              navigate("/login", { replace: true })
-            }}
-            onLogout={logout}
-            signingOut={signingOut}
-            back={back}
-            emailToken={emailToken}
-          />
-        ) : active === "/not-found" ? (
-          <RouteRecovery destination={ledgerDestination} navigate={navigate} signedIn />
-        ) : (
-          <Dashboard
-            user={user}
-            notify={notify}
-            navigate={navigate}
-            back={back}
-            routeSearch={search}
-            transactionId={transactionId}
-          />
-        )}
-      </Fragment>
-    </AppShell>
-  )
+  if (!user) return <AuthPage onSignIn={setUser} />
+  return <Workspace key={user.id} user={user} onSignOut={() => setUser(null)} />
 }

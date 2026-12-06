@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import cards, categories, dashboard, groups, identity
+from . import cards, categories, dashboard, groups, identity, mcp
 from .assistant_gateway import LetsurGateway
 from .codef import create_provider
 from .config import Settings
@@ -39,6 +39,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if not settings.mcp_api_key:
+            _LOGGER.warning("MCP_API_KEY is unset. Set it before exposing /mcp publicly.")
         db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA)
         cards.migrate_cards(db)
         groups.migrate_groups(db)
@@ -82,7 +84,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = JSONResponse({"detail": "다른 사이트에서 보낸 요청은 허용되지 않습니다."}, status_code=403)
         else:
             response = await call_next(request)
-        if is_api:
+        if is_api or path == "/mcp":
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -99,6 +101,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(groups.router)
     app.include_router(categories.router)
     app.include_router(dashboard.router)
+    app.include_router(mcp.router)
     app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 
     @app.get("/", include_in_schema=False)

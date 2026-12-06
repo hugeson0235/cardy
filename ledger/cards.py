@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -149,6 +150,7 @@ def migrate_cards(db: Database) -> None:
 
 
 _KST = ZoneInfo("Asia/Seoul")
+_LOGGER = logging.getLogger(__name__)
 _DAY = timedelta(days=1)
 _MAX_WINDOW_DAYS = 92
 
@@ -603,7 +605,10 @@ class CardService:
                 "UPDATE card_sync_state SET last_sync_at = ? WHERE user_id = ? AND mode = ?",
                 (last_sync, user_id, self.mode),
             )
-        classify_rules_for_user(self.db, user_id, self.mode)
+        try:
+            classify_rules_for_user(self.db, user_id, self.mode)
+        except Exception:
+            _LOGGER.warning("Rule classification after sync failed; background worker will retry.")
         return synced_count
 
     def _scheduled_sync(self, user_id: int, now: datetime, day: str) -> bool:

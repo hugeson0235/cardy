@@ -17,7 +17,7 @@
   <p>
     <img src="https://img.shields.io/badge/REST%20API-26-2374C9?style=flat-square" alt="REST API 26개" />
     <img src="https://img.shields.io/badge/MCP%20tools-23-2374C9?style=flat-square" alt="MCP 도구 23개" />
-    <img src="https://img.shields.io/badge/Backend%20tests-121-2374C9?style=flat-square" alt="백엔드 테스트 121개" />
+    <img src="https://img.shields.io/badge/Backend%20tests-134-2374C9?style=flat-square" alt="백엔드 테스트 134개" />
     <img src="https://img.shields.io/badge/Notion%20themes-10-2374C9?style=flat-square" alt="Notion 테마 10종" />
   </p>
   <p>
@@ -26,6 +26,7 @@
     <a href="#주요-기능">주요 기능</a> ·
     <a href="#uiux-쇼케이스">UI/UX 쇼케이스</a> ·
     <a href="#시스템-아키텍처">아키텍처</a> ·
+    <a href="#mcp-quickstart">MCP Quickstart</a> ·
     <a href="#빠른-시작">빠른 시작</a> ·
     <a href="docs/be-myagent-guide.md">Be My Agent 가이드</a>
   </p>
@@ -159,7 +160,7 @@
 
 - **세션 격리**: 웹 로그인은 `HttpOnly` 세션 쿠키를 사용하며, `/api/chat` 백엔드 프록시는 대화 전용 단기 토큰(2시간 TTL)을 별도 발급합니다. 새 대화 초기화 또는 웹 로그아웃 시 즉시 폐기됩니다.
 - **멀티에이전트 계층 분리**: Be My Agent 추론 계층의 메인 오케스트레이터 **`cardy`** 아래에 **`scanner`**(Vision 영수증·외화 OCR), **`categorizer`**(11대분류·32소분류 자동 분류), **`retriever`**(국내 7개 카드사 혜택·전월 실적 Knowledge RAG) 서브에이전트를 분리하고, 외부 MCP 실행(`Streamable HTTP /mcp` · 23개 도구)은 **`cardy`** 가 일원화해 통제합니다. ([멀티에이전트 가이드](docs/be-myagent-multi-agent.md) · [7개 카드사 Knowledge 문서](docs/knowledge/korean-cards-benefits.md))
-- **응답 비밀정보 마스킹 & 출력 가드레일**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, `BMA_API_KEY` (및 선택적 `MCP_API_KEY`) 원문이 포함되면 안전한 안내 문구로 즉시 치환하며, Be My Agent Builder에서 개인정보(PII) 및 토큰·비밀번호 출력 차단 가드레일과 함께 동작합니다. ([단일 에이전트 연결 가이드](docs/be-myagent-guide.md#4-복사해서-쓸-에이전트-지시문))
+- **응답 비밀정보 마스킹 & 출력 가드레일**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, `BMA_API_KEY` 원문이 포함되면 안전한 안내 문구로 즉시 치환하며, Be My Agent Builder에서 개인정보(PII) 및 토큰·비밀번호 출력 차단 가드레일과 함께 동작합니다. ([단일 에이전트 연결 가이드](docs/be-myagent-guide.md#4-복사해서-쓸-에이전트-지시문))
 
 ---
 
@@ -186,7 +187,71 @@
 | **그룹** | **7개** · `/api/groups`, `invite-code`, `join`, `leave`, `members` 등 | **7개** · `groups_list`, `groups_create`, `groups_detail`, `groups_create_invite_code`, `groups_join`, `groups_leave`, `groups_remove_member` |
 | **웹 채팅** | **3개** · `/api/chat/status`, `/api/chat`, `/api/chat/{conversation_id}` | — |
 
-REST API 26개 외에 상태 확인용 `GET /healthz`를 제공합니다. 외부 MCP 서버(`/mcp`)는 별도 API 키 없이 Streamable HTTP URL만으로 바로 연결할 수 있으며, 각 사용자 데이터는 `auth_login` / `auth_register`로 발급받은 `session_token`으로 보호됩니다 *(선택적으로 `MCP_API_KEY` 서버 보호도 지원)*. 도구 인자와 플로우 구성은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md)를 참고하세요.
+REST API 26개 외에 상태 확인용 `GET /healthz`를 제공합니다. 외부 MCP 서버(`/mcp`)는 별도 API 키 없이 Streamable HTTP URL만으로 바로 연결할 수 있으며, 각 사용자 데이터는 `auth_login` / `auth_register`로 발급받은 `session_token`으로 보호됩니다. 도구 인자와 플로우 구성은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md)를 참고하세요.
+
+---
+
+## MCP Quickstart
+
+Cardy MCP 서버는 **Streamable HTTP (`MCP 2025-06-18`)** 방식을 지원하며, **별도 API 키나 헤더 없이** URL만으로 바로 연결할 수 있습니다.
+
+- **라이브 MCP URL**: `https://hwangjang.com/cardy/mcp` *(로컬 실행 시: `http://127.0.0.1:8000/mcp`)*
+
+### Claude Code
+
+```bash
+claude mcp add --transport http cardy https://hwangjang.com/cardy/mcp
+```
+
+연결 확인은 `claude mcp list` 또는 세션 내 `/mcp` 명령으로 할 수 있습니다. 프로젝트 단위로 공유하려면 프로젝트 루트의 `.mcp.json`에 아래 설정을 추가합니다.
+
+```json
+{
+  "mcpServers": {
+    "cardy": {
+      "type": "http",
+      "url": "https://hwangjang.com/cardy/mcp"
+    }
+  }
+}
+```
+
+### Codex (OpenAI Codex CLI)
+
+```bash
+codex mcp add cardy --url https://hwangjang.com/cardy/mcp
+```
+
+연결 확인은 `codex mcp list` 또는 세션 내 `/mcp` 명령으로 할 수 있습니다. 설정 파일(`~/.codex/config.toml` 또는 프로젝트 `.codex/config.toml`)에 직접 추가할 수도 있습니다.
+
+```toml
+[mcp_servers.cardy]
+url = "https://hwangjang.com/cardy/mcp"
+```
+
+### Antigravity
+
+전역 설정 파일 `~/.gemini/config/mcp_config.json`에 아래 항목을 추가합니다.
+
+```json
+{
+  "mcpServers": {
+    "cardy": {
+      "url": "https://hwangjang.com/cardy/mcp"
+    }
+  }
+}
+```
+
+저장 후 세션을 새로 열거나 **Additional Options (`...`) > MCP Servers**에서 `cardy` 도구 23개가 연결되었는지 확인할 수 있습니다.
+
+### 연결 후 바로 써 보기
+
+클라이언트 연결이 끝나면 대화창에 바로 요청해 보세요.
+
+1. `"Cardy에 내 이메일로 가입(또는 로그인)하고 등록된 카드 목록 보여 줘."`
+2. `"이번 달 지출 합계랑 카테고리별 비중, 미분류 거래를 정리해 줘."`
+3. `"방금 결제한 스타벅스 5,800원 거래를 오늘 날짜로 가계부에 기록해 줘."`
 
 <details>
 <summary><strong>프로젝트 디렉터리 구조 보기</strong></summary>
@@ -268,8 +333,7 @@ npm --prefix frontend run publish:ui
 | | `CODEF_CLIENT_ID`, `CODEF_CLIENT_SECRET`, `CODEF_PUBLIC_KEY` | *(빈 값)* | `mock` 외 모드에서 필수인 CODEF 인증 정보 |
 | | `CODEF_TIMEOUT_SECONDS` | `45` | CODEF 요청 제한 시간 (1~300초) |
 | | `SYNC_ENABLED`, `SYNC_HOUR_KST`, `SYNC_INTERVAL_SECONDS` | `true`, `4`, `60` | 일일 예약 거래 동기화 설정 (한국시간 기준) |
-| **MCP / AI 채팅** | `MCP_API_KEY` | *(빈 값)* | 선택형 `/mcp` 서버 인증 키 (비워 두면 API 키 없이 연결 가능, 사용자별 `session_token` 인증 유지) |
-| | `BMA_AGENT_URL`, `BMA_API_KEY` | *(빈 값)* | 웹 내장 `Cardy Agent` 채팅에서 호출할 배포된 Be My Agent URL과 API 키 |
+| **AI 채팅** | `BMA_AGENT_URL`, `BMA_API_KEY` | *(빈 값)* | 웹 내장 `Cardy Agent` 채팅에서 호출할 배포된 Be My Agent URL과 API 키 |
 | | `BMA_TIMEOUT_SECONDS` | `60` | Be My Agent 응답 대기 제한 시간 (5~300초) |
 | **테스트 샌드박스** | `DEMO_ACCOUNT_EMAIL`, `DEMO_ACCOUNT_PASSWORD` | *(빈 값)* | 선택형 심사용 테스트 계정 (둘 다 설정 시 전용 모의 모드 및 로그아웃 자동 초기화 활성화) |
 | | `DEMO_ACCOUNT_NAME`, `DEMO_INVITE_CODE` | `심사위원`, `TEST-TEST` | 심사용 테스트 계정 표시 이름 및 참여 테스트용 고정 그룹 초대 코드 |

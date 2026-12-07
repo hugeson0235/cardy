@@ -29,18 +29,17 @@ export const THEME_PALETTES: readonly { id: ThemePalette; label: string; swatch:
 const VALID_PALETTES = new Set<string>(THEME_PALETTES.map(p => p.id))
 const themeKey = "cardy-theme"
 const paletteKey = "cardy-palette"
-const systemTheme = "(prefers-color-scheme: dark)"
 
 function readTheme(): Theme {
   const stored = localStorage.getItem(themeKey)
   if (stored === "light" || stored === "dark") return stored
-  return matchMedia(systemTheme).matches ? "dark" : "light"
+  return "light"
 }
 
 function readPalette(): ThemePalette {
   const stored = localStorage.getItem(paletteKey)
   if (stored && VALID_PALETTES.has(stored)) return stored as ThemePalette
-  return "default"
+  return "blue"
 }
 
 function applyTheme(theme: Theme) {
@@ -70,7 +69,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [palette, setPaletteState] = useState(readPalette)
 
   useEffect(() => {
-    const media = matchMedia(systemTheme)
     const update = () => {
       const nextTheme = readTheme()
       const nextPalette = readPalette()
@@ -80,10 +78,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setPaletteState(nextPalette)
     }
     window.addEventListener("storage", update)
-    media.addEventListener("change", update)
     return () => {
       window.removeEventListener("storage", update)
-      media.removeEventListener("change", update)
     }
   }, [])
 

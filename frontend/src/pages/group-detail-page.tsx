@@ -43,7 +43,7 @@ function GroupDetail({ groupId }: { groupId: number }) {
   if (!data || gone) return <>
     <SiteHeader title={title} /><PageBody>{gone ? <div className="px-4 lg:px-6"><EmptyList title="그룹을 찾을 수 없어요">
       <Button asChild variant="outline"><Link to="/groups">그룹 관리</Link></Button>
-    </EmptyList></div> : error ? <LoadError error={error} retry={reload} /> : <LoadingSections />}</PageBody>
+    </EmptyList></div> : error ? <LoadError error={error} retry={reload} /> : <LoadingSections count={3} />}</PageBody>
   </>
   const { group, members, dashboard } = data
   const isOwner = group.role === "owner"
@@ -88,7 +88,6 @@ function GroupDetail({ groupId }: { groupId: number }) {
         { label: "구성원", value: members.length + "명", badge: <Users />, caption: "소유자 " + (owner?.name ?? "—"), detail: "함께 가계부를 보는 사람이에요." },
         { label: "내 역할", value: isOwner ? "소유자" : "구성원", badge: isOwner ? <Crown /> : <Users />, caption: isOwner ? "그룹 관리 권한" : "거래 공유 중", detail: isOwner ? "구성원과 초대 코드를 관리할 수 있어요." : "구성원의 카드 거래를 함께 볼 수 있어요." },
         { label: "이번 달 그룹 지출", value: amounts(dashboard.totals), badge: <CalendarDays />, caption: formatMonth(dashboard.month), detail: <Link className="underline underline-offset-4" to={ledger}>그룹 가계부에서 거래 보기</Link> },
-        { label: "초대 코드", value: isOwner ? (group.invite_code ? "사용 중" : "없음") : "소유자가 관리해요", badge: <KeyRound />, caption: isOwner ? "새 구성원 초대" : "초대 코드 요청", detail: isOwner ? "초대 코드 메뉴에서 발급하고 복사해요." : "초대가 필요하면 그룹 소유자에게 요청해 주세요." },
       ]} />
       <ManagementTable columns={columns} data={members} getId={(member) => String(member.id)}
         tab="members" tabs={[{ value: "members", label: "구성원", count: members.length }]} onTab={() => undefined}

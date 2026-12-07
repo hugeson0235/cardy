@@ -1,0 +1,120 @@
+# Cardy multi-agent orchestration and MCP execution.
+# ELK routes the boundary crossings; the export flags select the theme and sketch mode.
+direction: down
+
+vars: {
+  d2-config: {
+    data: {
+      elk-nodeNodeBetweenLayers: 32
+      elk-nodeNode: 23
+      elk-forceNodeModelOrder: true
+      elk-edgeEdgeBetweenLayers: 34
+      elk-edgeNodeBetweenLayers: 24
+      elk-edgeNode: 31
+      elk-padding: "[top=45,left=24,bottom=20,right=24]"
+    }
+  }
+}
+
+classes: {
+  section: {
+    style: {
+      bold: true
+      font-size: 19
+    }
+  }
+  node: {
+    style: {
+      bold: false
+      font-size: 16
+    }
+  }
+}
+
+title: "Cardy · Multi-Agent Orchestration & MCP Flow" {
+  shape: text
+  near: top-center
+  style: {
+    bold: true
+    font-size: 28
+  }
+}
+
+# Session entry and isolation.
+entry: "Client & Session Entry" {
+  class: section
+  input: "User Input\n채팅 입력 · 영수증 사진(files)"
+  session: "Session Isolation\n2h 단기 토큰 ↔ 웹 HttpOnly 쿠키 격리"
+  *.class: node
+  input -> session
+}
+
+# Cardy delegates reasoning within Be My Agent. Retriever reads the benefits document.
+reasoning: "Multi-Agent Reasoning Layer\nKakao Enterprise · Be My Agent" {
+  class: section
+  cardy: "cardy\nMain Orchestrator" {
+    icon: ../assets/logo.svg
+    icon.near: center-left
+    label.near: center-right
+    width: 249
+    height: 68
+    style.bold: true
+  }
+
+  subagents: "Sub-Agents · AI Reasoning & Delegation" {
+    class: section
+    grid-rows: 2
+    grid-columns: 2
+    grid-gap: 25
+
+    scanner: "scanner\nVision OCR · 영수증·외화\nJSON 추출"
+    retriever: "retriever\nKnowledge RAG · 7개 카드사\n혜택·실적"
+    categorizer: "categorizer\n11대분류·32소분류 자동 분류"
+    knowledge: "Knowledge Base\nkorean-cards-benefits.md" {
+      shape: page
+    }
+    *.class: node
+    retriever -> knowledge
+  }
+
+  cardy -> subagents
+}
+
+# External Cardy Server. The four tiles group the exposed MCP tools.
+mcp: "External MCP Execution Layer\nCardy Server · Streamable HTTP /mcp" {
+  class: section
+  grid-rows: 1
+  grid-gap: 15
+  *.width: 240
+  *.class: node
+
+  transactions: "수동 거래 · 외화 환산\ntransaction_create\ntransaction_delete"
+  spending: "지출 분석 · 분류 수정\ndashboard_*\ntransaction_update_category"
+  cards: "카드 연동 · 동기화\ncards_*"
+  access: "그룹 · 인증\ngroups_* · auth_*"
+}
+
+# Assistant output passes through guardrails before reaching the browser.
+output: "Safety & Live UI Output" {
+  class: section
+  label.near: top-right
+  width: 450
+  *.class: node
+
+  guardrails: "출력 가드레일\nPII · 토큰 · 비밀번호 차단\n+ 비밀정보 마스킹" {
+    width: 255
+  }
+  web: "웹 UI 자동 갱신"
+  guardrails -> web
+}
+
+# Cardy owns the sole MCP ingress. The dashed edge shows live state updates.
+entry.session -> reasoning.cardy
+reasoning.cardy -> output.guardrails
+reasoning.cardy -> mcp: {
+  target-arrowhead.label: "Streamable HTTP /mcp · X-MCP-API-Key"
+}
+mcp -> output.web: {
+  source-arrowhead.label: "실시간 상태 갱신"
+  style.stroke-dash: 4
+}

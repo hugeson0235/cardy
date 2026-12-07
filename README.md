@@ -4,7 +4,7 @@
   <p><strong>AI 에이전트 기반 K-가계부</strong></p>
   <p>
     국내 카드 거래를 자동으로 수집·분류하고, 개인과 그룹의 지출을 한눈에 파악하세요.<br />
-    내장된 <strong>Cardy Agent</strong>에게 자연어로 요청하면 지출 분석부터 분류 수정, 그룹 가계부 생성까지 바로 실행합니다.
+    내장된 <strong>Cardy Agent</strong>에게 자연어로 요청하면 영수증 기록부터 지출 분석, 분류 수정, 그룹 가계부 생성까지 바로 실행합니다.
   </p>
   <p>
     <a href="https://hwangjang.com/cardy/"><img src="https://img.shields.io/badge/Live%20Demo-Cardy-2563EB?style=flat-square" alt="Live Demo" /></a>
@@ -13,6 +13,12 @@
     <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white" alt="FastAPI" />
     <img src="https://img.shields.io/badge/MCP-2025--06--18-475569?style=flat-square" alt="MCP 2025-06-18" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="MIT License" /></a>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/REST%20API-26-2374C9?style=flat-square" alt="REST API 26개" />
+    <img src="https://img.shields.io/badge/MCP%20tools-23-2374C9?style=flat-square" alt="MCP 도구 23개" />
+    <img src="https://img.shields.io/badge/Backend%20tests-121-2374C9?style=flat-square" alt="백엔드 테스트 121개" />
+    <img src="https://img.shields.io/badge/Notion%20themes-10-2374C9?style=flat-square" alt="Notion 테마 10종" />
   </p>
   <p>
     <a href="https://hwangjang.com/cardy/">라이브 서비스</a> ·
@@ -27,7 +33,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png" />
-    <img src="docs/assets/hero-light.png" alt="Cardy 데스크톱 및 모바일 UI/UX 목업" width="100%" />
+    <img src="docs/assets/hero-light.png" alt="Notion 블루 대시보드, Cardy Agent 월간 요약, 모바일 가계부" width="100%" />
   </picture>
 </div>
 
@@ -36,17 +42,24 @@
 ## 데모 영상
 
 <div align="center">
-  <img src="docs/assets/cardy-demo.gif" alt="Cardy 실시간 동작 데모" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cardy-demo-dark.gif" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/cardy-demo-light.gif" />
+    <img src="docs/assets/cardy-demo-light.gif" alt="월별 지출, 영수증 등록, 채팅 전환, 테마 변경을 보여 주는 Cardy 데모" width="100%" />
+  </picture>
   <p>
     <sub>
-      <strong>01</strong> 월별 지출 대시보드 ·
-      <strong>02</strong> Cardy Agent · MCP 실시간 그룹 생성 ·
-      <strong>03</strong> 플로팅 ↔ 전체화면 대화 유지 ·
-      <strong>04</strong> 다크 모드 전환
+      01 · 월별 지출 대시보드 (Notion 블루)<br />
+      02 · 영수증 사진 첨부 · MCP 외화 자동 환산<br />
+      03 · 플로팅 ↔ 전체화면 대화 유지<br />
+      04 · Notion 10색 팔레트 · 모드 전환 (라이트 → 다크 / 다크 → 라이트)
     </sub>
   </p>
   <p>
-    <a href="docs/assets/cardy-demo.mp4"><strong>▶ 전체 해상도 데모 영상 보기 (MP4 · 1280×764)</strong></a>
+    전체 해상도 데모 (MP4 · 1280×764) ·
+    <a href="docs/assets/cardy-demo-light.mp4"><strong>라이트 모드에서 시작</strong></a>
+    &nbsp;·&nbsp;
+    <a href="docs/assets/cardy-demo-dark.mp4"><strong>다크 모드에서 시작</strong></a>
     &nbsp;·&nbsp;
     <a href="https://hwangjang.com/cardy/"><strong>라이브 서비스 체험하기 ↗</strong></a>
   </p>
@@ -58,7 +71,7 @@
 
 | 대화로 움직이는 가계부 | 국내 카드 거래 자동 수집 |
 | --- | --- |
-| **Cardy Agent**가 자연어 요청과 영수증 사진 첨부에 맞춰 한국어 MCP 도구 23개를 호출해 지출 요약, 거래 새로고침, 분류 수정, 수동 거래 등록, 그룹 가계부 생성을 수행합니다. 작업이 완료되면 웹 화면이 자동으로 갱신됩니다. | **CODEF**로 연결한 카드사에서 원하는 카드만 선택해 등록할 수 있습니다. 해외 외화 결제는 카드사 원화 금액을 우선 사용하고, 없을 때는 결제 당일 환율로 자동 원화 변환해 기록합니다. |
+| **Cardy Agent**가 한국어 MCP 도구 23개로 수동 거래 등록·삭제, 지출 요약, 거래 새로고침, 분류 수정, 그룹 가계부 생성을 수행합니다. 작업이 완료되면 웹 화면이 자동으로 갱신됩니다. | **CODEF**로 연결한 카드사에서 원하는 카드만 선택해 등록할 수 있습니다. 해외 외화 결제는 카드사 원화 금액을 우선 사용하고, 없을 때는 결제 당일 환율로 자동 원화 변환해 기록합니다. |
 | **한국 소비 패턴 맞춤 자동 분류** | **함께 쓰는 그룹 가계부** |
 | 가맹점 근거 분석과 선택형 AI 분류 워커를 조합해 거래를 **11개 대분류 · 32개 소분류**로 자동 정리합니다. 사용자가 한 번 수동으로 수정한 분류는 최우선으로 유지됩니다. | 초대 코드로 그룹에 참여하면 멤버들의 카드 거래가 그룹 가계부에 함께 집계됩니다. 그룹장이 코드를 발급·재발급하고 구성원을 관리하며, 모든 거래에 소유자가 표시됩니다. |
 
@@ -68,10 +81,20 @@
 
 ### 1. Cardy Agent — 플로팅에서 전체화면으로
 
-우하단 플로팅 위젯과 좌측 사이드바의 전체화면 `#/chat`을 오가도 진행 중인 대화·입력·첨부 사진이 그대로 이어집니다. 공식 `shadcn/ui`와 `shadcn AI Elements`(`Attachment`, `Prompt Input`, `Message`)로 구성해 영수증 사진 첨부와 라이트·다크·Notion 10색 테마를 일관되게 지원합니다.
+우하단 플로팅 위젯과 좌측 사이드바의 전체화면 `#/chat`을 오가도 진행 중인 대화, 작성 중인 메시지, 첨부 사진이 그대로 이어집니다. 채팅 입력에는 `shadcn/ui`의 `Input Group`을, 사진 미리보기와 메시지에는 `shadcn AI Elements`의 `Attachment`와 `Message`를 사용합니다.
+
+웹에서 영수증이나 현금 거래를 수동으로 등록하려면 **Cardy Agent**에게 요청하세요. **사진 첨부**로 영수증을 보내면 에이전트가 가맹점, 결제일, 금액, 통화를 읽고 MCP의 `transaction_create`를 호출합니다. 영수증에 원화 금액이 있으면 그 금액을 우선 적용하고, 외화 금액만 있으면 결제일 기준 환율을 적용해 원화로 환산합니다. 수동으로 등록한 거래는 에이전트에게 삭제를 요청할 수 있습니다.
+
+데모 속 **BLUE BOTTLE NYC** 영수증은 **2026-11-20**에 결제한 **USD 12.50**을 **1 USD = ₩1,339.44**로 환산해 **₩16,743**으로 기록합니다. 거래 상세에서 **원래 외화**와 **환율 기준**을 확인할 수 있습니다. 가계부에는 원래 통화·금액, 적용 환율·기준일·출처, 수동 등록 여부를 함께 저장합니다.
+
+데모는 Be My Agent 모의 응답과 고정 환율을 사용해 실제 MCP 거래 등록과 가계부 자동 갱신 과정을 보여 줍니다.
 
 <p align="center">
-  <img src="docs/assets/mockup-agent.png" alt="Cardy Agent 플로팅 및 전체화면 채팅 목업" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mockup-agent-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/mockup-agent-light.png" />
+    <img src="docs/assets/mockup-agent-light.png" alt="플로팅 채팅의 receipt-nyc.png 첨부와 전체화면의 ₩16,743 거래 등록 결과" width="100%" />
+  </picture>
 </p>
 
 ### 2. 월별 지출 분석 — 요약부터 거래 상세까지
@@ -79,37 +102,64 @@
 월 총지출과 전월 대비 증감률, 거래 건수, 하루 평균 지출을 세 장의 요약 카드로 정리합니다. 전월 비교 누적 지출 차트, 4단계 일별 히트 달력, 11개 대분류·32개 소분류 도넛 차트에서 날짜나 카테고리를 눌러 즉시 필터링하고, 거래 표에서 검색하거나 분류를 바로 수정할 수 있습니다.
 
 <p align="center">
-  <img src="docs/assets/mockup-analytics.png" alt="Cardy 월별 지출 분석 및 일별 히트 달력·도넛 차트 목업" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mockup-analytics-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/mockup-analytics-light.png" />
+    <img src="docs/assets/mockup-analytics-light.png" alt="4단계 블루 히트 달력, 10개 대분류 도넛, BLUE BOTTLE NYC 거래 내역" width="100%" />
+  </picture>
 </p>
 
 ### 3. 국내 7개 카드사 연동 & 함께 쓰는 그룹 가계부
 
 비밀번호 방식으로 연결할 수 있는 국내 7개 카드사(**KB국민·삼성·NH농협·BC·신한·우리·전북카드**)를 지원하며, 카드사별 공식 아이디/비밀번호 복구 링크와 안내를 함께 제공합니다. 카드 등록이나 연결을 해제해도 기존 거래 기록은 안전하게 보존됩니다.
 
+그룹 가계부의 거래 표에서 **구성원**을 먼저 선택하면 해당 구성원의 카드만 카드 필터에 표시됩니다. 구성원 선택을 바꾸거나 해제하면 카드 선택도 초기화됩니다.
+
 <p align="center">
-  <img src="docs/assets/mockup-cards-groups.png" alt="Cardy 카드 관리 및 그룹 가계부 목업" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mockup-cards-groups-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/mockup-cards-groups-light.png" />
+    <img src="docs/assets/mockup-cards-groups-light.png" alt="카드 관리와 우리집 가계부의 구성원 선택 전후 카드 필터" width="100%" />
+  </picture>
 </p>
+
+### 4. 라이트·다크 모드와 Notion 10색 테마
+
+처음 열면 **라이트 모드 + Notion 블루**가 적용됩니다. 상단의 **테마 색상** 메뉴에서 Notion 팔레트 10가지 중 하나를 고르고, 옆의 해·달 버튼으로 라이트·다크 모드를 전환할 수 있습니다. 색상과 모드 설정은 브라우저에 저장됩니다.
+
+두 모드의 10가지 팔레트 모두 주요 버튼, 사이드바 강조 영역, 달력 히트맵에서 글자와 배경의 명암비가 **4.5:1 이상**인 것을 확인했습니다. [WCAG 2.2 AA 일반 텍스트 기준](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
 
 ---
 
 ## 시스템 아키텍처
 
-```mermaid
-flowchart LR
-    User["사용자 (웹 · 모바일)"] --> Web["Cardy Web UI (React · shadcn/ui · AI Elements)"]
-    Web -->|"REST /api/* · HttpOnly 쿠키"| API["Cardy Server (FastAPI)"]
-    Web -->|"채팅 /api/chat · HttpOnly 쿠키"| API
-    API <-->|"계정 · 세션 · 거래 · 분류"| DB[("SQLite")]
-    API -->|"카드·거래 동기화 (sandbox · demo · live)"| CODEF["CODEF API"]
-    API -->|"샘플 카드·거래 (mock)"| Mock["내장 모의 데이터"]
-    API -->|"선택형 AI 자동 분류"| Letsur["AI 분류 게이트웨이"]
-    API -->|"채팅 프록시 · 2시간 단기 토큰"| BMA["Be My Agent (cardy + 출력 가드레일)"]
-    BMA -->|"Streamable HTTP /mcp"| API
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.png" />
+    <img src="docs/assets/architecture-light.png" alt="Cardy 3D 아이소메트릭 시스템 아키텍처 (Isoflow)" width="100%" />
+  </picture>
+</p>
+<p align="center">
+  <sub>원본 편집 파일: <a href="docs/diagrams/cardy-architecture.isoflow.json"><code>docs/diagrams/cardy-architecture.isoflow.json</code></a> (Isoflow / FossFLOW 호환)</sub>
+</p>
+
+### 멀티에이전트 오케스트레이션 & MCP 흐름
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/agent-flow-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/agent-flow-light.png" />
+    <img src="docs/assets/agent-flow-light.png" alt="Cardy 멀티에이전트 오케스트레이션 및 외부 MCP 실행 흐름 (D2)" width="720" />
+  </picture>
+</p>
+<p align="center">
+  <sub>원본 소스: <a href="docs/diagrams/cardy-agent-flow.d2"><code>docs/diagrams/cardy-agent-flow.d2</code></a> (D2 ELK)</sub>
+</p>
 
 - **세션 격리**: 웹 로그인은 `HttpOnly` 세션 쿠키를 사용하며, `/api/chat` 백엔드 프록시는 대화 전용 단기 토큰(2시간 TTL)을 별도 발급합니다. 새 대화 초기화 또는 웹 로그아웃 시 즉시 폐기됩니다.
-- **응답 비밀정보 마스킹**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, `BMA_API_KEY`, `MCP_API_KEY` 원문이 포함되면 안전한 안내 문구로 즉시 치환합니다.
-- **출력 가드레일**: Be My Agent Builder에서 개인정보(PII) 및 토큰·비밀번호 출력 차단 가드레일과 함께 동작하도록 구성했습니다. ([에이전트 지시문 예시](docs/be-myagent-guide.md#4-복사해서-쓸-에이전트-지시문))
+- **멀티에이전트 계층 분리**: Be My Agent 추론 계층의 메인 오케스트레이터 **`cardy`** 아래에 **`scanner`**(Vision 영수증·외화 OCR), **`categorizer`**(11대분류·32소분류 자동 분류), **`retriever`**(국내 7개 카드사 혜택·전월 실적 Knowledge RAG) 서브에이전트를 분리하고, 외부 MCP 실행(`Streamable HTTP /mcp` · 23개 도구)은 **`cardy`** 가 일원화해 통제합니다. ([멀티에이전트 가이드](docs/be-myagent-multi-agent.md) · [7개 카드사 Knowledge 문서](docs/knowledge/korean-cards-benefits.md))
+- **응답 비밀정보 마스킹 & 출력 가드레일**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, `BMA_API_KEY`, `MCP_API_KEY` 원문이 포함되면 안전한 안내 문구로 즉시 치환하며, Be My Agent Builder에서 개인정보(PII) 및 토큰·비밀번호 출력 차단 가드레일과 함께 동작합니다. ([단일 에이전트 연결 가이드](docs/be-myagent-guide.md#4-복사해서-쓸-에이전트-지시문))
 
 ---
 
@@ -130,13 +180,13 @@ flowchart LR
 | 도메인 | REST API (26개) | Streamable HTTP `/mcp` (한국어 도구 23개) |
 | --- | --- | --- |
 | **인증** | **4개** · `/api/auth/register`, `login`, `logout`, `me` | **4개** · `auth_register`, `auth_login`, `auth_logout`, `auth_me` |
-| **카드** | **6개** · `/api/cards`, `connections`, `register`, `refresh` 등 | **6개** · `cards_list`, `connect`, `disconnect`, `register`, `unregister`, `refresh` |
+| **카드** | **6개** · `/api/cards`, `connections`, `register`, `refresh` 등 | **6개** · `cards_list`, `cards_connect`, `cards_disconnect`, `cards_register`, `cards_unregister`, `cards_refresh` |
 | **거래 · 분류** | **4개** · `/api/categories`, `/api/transactions` (수동 등록·삭제·분류 수정) | **4개** · `categories_list`, `transaction_update_category`, `transaction_create`, `transaction_delete` |
-| **대시보드** | **2개** · `/api/dashboard/personal`, `/api/dashboard/groups/{id}` | **2개** · `dashboard_personal`, `dashboard_group` |
-| **그룹** | **7개** · `/api/groups`, `invite-code`, `join`, `leave`, `members` 등 | **7개** · `groups_list`, `create`, `detail`, `create_invite_code`, `join`, `leave`, `remove_member` |
-| **웹 채팅** | **3개** · `/api/chat/status`, `/api/chat`, `/api/chat/{id}` | — |
+| **대시보드** | **2개** · `/api/dashboard/personal`, `/api/dashboard/groups/{group_id}` | **2개** · `dashboard_personal`, `dashboard_group` |
+| **그룹** | **7개** · `/api/groups`, `invite-code`, `join`, `leave`, `members` 등 | **7개** · `groups_list`, `groups_create`, `groups_detail`, `groups_create_invite_code`, `groups_join`, `groups_leave`, `groups_remove_member` |
+| **웹 채팅** | **3개** · `/api/chat/status`, `/api/chat`, `/api/chat/{conversation_id}` | — |
 
-상태 확인 엔드포인트로 `GET /healthz`를 제공합니다. Be My Agent Builder는 `X-MCP-API-Key` 헤더로 `/mcp`에 연결하며, 전체 도구 인자와 플로우 구성 방법은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md)에서 확인할 수 있습니다.
+REST API 26개 외에 상태 확인용 `GET /healthz`를 제공합니다. Be My Agent Builder는 `X-MCP-API-Key` 헤더로 `/mcp`에 연결합니다. 도구 인자와 플로우 구성은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md)를 참고하세요.
 
 <details>
 <summary><strong>프로젝트 디렉터리 구조 보기</strong></summary>
@@ -166,8 +216,11 @@ cardy/
 │   ├── src/hooks/           # 인증, 그룹, 공유 채팅 세션(ChatProvider), 테마
 │   └── scripts/             # 빌드 산출물을 ledger/static에 원자적 반영 (publish:ui)
 ├── docs/
-│   ├── assets/              # README UI/UX 목업 이미지 및 데모 영상
-│   └── be-myagent-guide.md  # Be My Agent 연동 및 시스템 지시문 가이드
+│   ├── assets/                 # README 라이트·다크 목업, 아키텍처·흐름도 및 데모 영상
+│   ├── diagrams/               # Isoflow(.isoflow.json) · D2(.d2) 원본 다이어그램 소스
+│   ├── knowledge/              # retriever 서브에이전트용 국내 7개 카드사 혜택 Knowledge 문서
+│   ├── be-myagent-guide.md     # Be My Agent MCP 연동 및 단일 에이전트 가이드
+│   └── be-myagent-multi-agent.md # 멀티에이전트(cardy·scanner·categorizer·retriever) 가이드
 ├── tests/                   # 백엔드 단위·통합 테스트 (121개)
 ├── .env.example
 └── LICENSE

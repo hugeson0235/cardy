@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 import json
 import logging
 import re
+import sqlite3
 import time
 from typing import Annotated
 import unicodedata
@@ -227,10 +229,12 @@ def _save_category(connection, transaction_id: int, merchant: str, result: Categ
     )
 
 
-def classify_rules_for_user(db: Database, user_id: int, mode: str) -> int:
+def classify_rules_for_user(db: Database, user_id: int, mode: str, *,
+                            connection: sqlite3.Connection | None = None) -> int:
     """Classify the user's transactions that can be resolved from local evidence."""
     classified = 0
-    with db.write() as connection:
+    transaction = db.write() if connection is None else nullcontext(connection)
+    with transaction as connection:
         rows = connection.execute(
             """SELECT t.id, t.merchant, t.kind
                FROM transactions t JOIN cards c ON c.id = t.card_id
@@ -509,5 +513,6 @@ def list_categories(request: Request):
 @router.put("/transactions/{transaction_id}/category")
 def edit_category(transaction_id: CategoryTransactionId, body: CategoryEdit, request: Request):
     user = require_user(request)
-    return set_manual_category(request.app.state.db, user["id"], request.app.state.settings.codef_mode,
-                               transaction_id, body.major_id, body.minor_id)
+    state = request.app.state
+    mode = state.card_service.mode_for_user(user["id"])
+    return set_manual_category(state.db, user["id"], mode, transaction_id, body.major_id, body.minor_id)

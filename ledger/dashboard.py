@@ -313,8 +313,9 @@ def personal_dashboard(
     request: Request, query: Annotated[DashboardQuery, Query()], user: dict = Depends(require_user),
 ) -> dict:
     state = request.app.state
-    today = state.card_service.clock().astimezone(_KST).date()
-    return get_personal_dashboard(state.db, state.settings.codef_mode, user["id"], today, **query.model_dump())
+    service = state.card_service
+    today = service.clock().astimezone(_KST).date()
+    return get_personal_dashboard(state.db, service.mode_for_user(user["id"]), user["id"], today, **query.model_dump())
 
 
 @router.get("/groups/{group_id}")
@@ -323,5 +324,6 @@ def group_dashboard(
     user: dict = Depends(require_user),
 ) -> dict:
     state = request.app.state
-    today = state.card_service.clock().astimezone(_KST).date()
-    return get_group_dashboard(state.db, state.settings.codef_mode, user["id"], group_id, today, **query.model_dump())
+    service = state.card_service
+    today = service.clock().astimezone(_KST).date()
+    return get_group_dashboard(state.db, service.mode_for_user(user["id"]), user["id"], group_id, today, **query.model_dump())

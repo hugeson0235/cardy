@@ -169,7 +169,7 @@ def _list_tools() -> dict:
 
 def _run_tool(request: Request, name: str, user: dict | None, args: dict):
     state = request.app.state
-    db, service, mode = state.db, state.card_service, state.settings.codef_mode
+    db, service = state.db, state.card_service
     if name in _AUTH_TOOLS:
         args["email"] = identity.normalize_email(args["email"])
         if name == "auth_register":
@@ -183,9 +183,13 @@ def _run_tool(request: Request, name: str, user: dict | None, args: dict):
 
     token = args.pop("session_token")
     user_id = user["id"]
+    mode = service.mode_for_user(user_id)
     match name:
         case "auth_logout":
             identity.logout_session(db, token)
+            demo_service = getattr(state, "demo_service", None)
+            if demo_service is not None:
+                demo_service.reset_if_demo_user(user_id)
             return {"ok": True}
         case "auth_me":
             return {"user": user}
@@ -273,9 +277,12 @@ def _call_tool(request: Request, name: str, arguments: dict) -> dict:
         return _tool_result("진행 중인 카드사 연결 해제를 완료한 뒤 다시 연결해 주세요.", error=True)
     except cards.SyncBusy:
         return _tool_result("카드 조회 또는 연결 변경이 진행 중이에요. 잠시 후 다시 시도해 주세요.", error=True)
-    except ProviderError:
+    except ProviderError as error:
         if name == "cards_connect":
-            message = "카드사를 연결하지 못했어요. 카드사 아이디와 비밀번호를 확인하고 다시 시도해 주세요."
+            if error.code == "CF-03002" and request.app.state.card_service.is_sandbox_user(user["id"]):
+                message = cards._provider_message(error)
+            else:
+                message = "카드사를 연결하지 못했어요. 카드사 아이디와 비밀번호를 확인하고 다시 시도해 주세요."
         elif name == "cards_disconnect":
             message = "연결 해제를 완료하지 못했어요. 잠시 후 다시 시도해 주세요."
         else:

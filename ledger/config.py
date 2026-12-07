@@ -48,6 +48,15 @@ class Settings:
     bma_agent_url: str = ""
     bma_api_key: str = field(default="", repr=False)
     bma_timeout_seconds: int = 60
+    demo_account_email: str = ""
+    demo_account_password: str = field(default="", repr=False)
+    demo_account_name: str = "심사위원"
+    demo_invite_code: str = "CARD-Y26A"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "demo_account_email", self.demo_account_email.strip())
+        object.__setattr__(self, "demo_account_name", self.demo_account_name.strip())
+        object.__setattr__(self, "demo_invite_code", self.demo_invite_code.strip())
 
     @classmethod
     def from_env(cls):
@@ -75,6 +84,10 @@ class Settings:
             bma_agent_url=os.getenv("BMA_AGENT_URL", "").strip(),
             bma_api_key=os.getenv("BMA_API_KEY", "").strip(),
             bma_timeout_seconds=_number("BMA_TIMEOUT_SECONDS", 60, 5, 300),
+            demo_account_email=os.getenv("DEMO_ACCOUNT_EMAIL", ""),
+            demo_account_password=os.getenv("DEMO_ACCOUNT_PASSWORD", ""),
+            demo_account_name=os.getenv("DEMO_ACCOUNT_NAME", "").strip() or cls.demo_account_name,
+            demo_invite_code=os.getenv("DEMO_INVITE_CODE", "").strip() or cls.demo_invite_code,
         )
 
     def validate(self) -> None:
@@ -93,6 +106,29 @@ class Settings:
             if (bma.scheme not in allowed_schemes or not bma.hostname or bma.username is not None
                     or bma.query or bma.fragment):
                 raise ValueError("BMA_AGENT_URL must be a valid HTTPS URL without credentials, query or fragment")
+        if bool(self.demo_account_email) != bool(self.demo_account_password):
+            raise ValueError("DEMO_ACCOUNT_EMAIL and DEMO_ACCOUNT_PASSWORD must be set together")
+        if self.demo_account_email:
+            from fastapi import HTTPException
+
+            from .groups import _INVITE_ALPHABET
+            from .identity import normalize_email
+
+            try:
+                normalize_email(self.demo_account_email)
+            except HTTPException:
+                raise ValueError("DEMO_ACCOUNT_EMAIL must be a valid email address") from None
+            if not 8 <= len(self.demo_account_password) <= 1024:
+                raise ValueError("DEMO_ACCOUNT_PASSWORD must be between 8 and 1024 characters")
+            if not 1 <= len(self.demo_account_name) <= 80:
+                raise ValueError("DEMO_ACCOUNT_NAME must be between 1 and 80 characters")
+            invite = "".join(self.demo_invite_code.replace("-", "").split())
+            if (
+                len(invite) != 8
+                or not invite.isascii()
+                or any(letter not in _INVITE_ALPHABET for letter in invite.upper())
+            ):
+                raise ValueError("DEMO_INVITE_CODE must contain eight valid invite code characters")
 
     def cipher(self) -> Fernet:
         if self.encryption_key:

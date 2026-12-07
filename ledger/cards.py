@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from calendar import monthrange
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time as dt_time, timedelta
 from decimal import Decimal, InvalidOperation, Overflow, ROUND_HALF_UP
@@ -252,17 +253,32 @@ def _masked_number(value: str) -> str:
 
 class CardService:
     def __init__(self, db: Database, provider: CardProvider, cipher: Fernet, *, clock=None,
-                 fx_service: FxService | None = None):
+                 fx_service: FxService | None = None, sandbox_provider: CardProvider | None = None,
+                 is_sandbox_user: Callable[[int], bool] | None = None):
         self.db = db
         self.provider = provider
         self.cipher = cipher
         self.clock = clock or (lambda: datetime.now(UTC))
         self.fx_service = fx_service
-        self._lease_seconds = max(120, provider.timeout * 4 + 30)
+        self._sandbox_provider = sandbox_provider
+        self._is_sandbox_user = is_sandbox_user
+        timeout = max(provider.timeout, sandbox_provider.timeout) if sandbox_provider is not None else provider.timeout
+        self._lease_seconds = max(120, timeout * 4 + 30)
 
     @property
     def mode(self) -> str:
         return self.provider.mode
+
+    def is_sandbox_user(self, user_id: int) -> bool:
+        return self._is_sandbox_user is not None and self._is_sandbox_user(user_id)
+
+    def provider_for_user(self, user_id: int) -> CardProvider:
+        if self._sandbox_provider is not None and self.is_sandbox_user(user_id):
+            return self._sandbox_provider
+        return self.provider
+
+    def mode_for_user(self, user_id: int) -> str:
+        return self.provider_for_user(user_id).mode
 
     def _decode(self, value: bytes) -> str:
         try:
@@ -272,11 +288,12 @@ class CardService:
 
     @contextmanager
     def _lock(self, user_id: int, daily_day: str | None = None, now: datetime | None = None):
+        mode = self.mode_for_user(user_id)
         token = uuid4().hex
         with self.db.write() as connection:
             connection.execute(
                 "INSERT INTO card_sync_state(user_id, mode) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                (user_id, self.mode),
+                (user_id, mode),
             )
             claimed = connection.execute(
                 """
@@ -290,8 +307,8 @@ class CardService:
                     )
                   ))
                 """,
-                (token, time.time() + self._lease_seconds, user_id, self.mode, time.time(),
-                 daily_day, daily_day, now.isoformat() if now else None, user_id, self.mode),
+                (token, time.time() + self._lease_seconds, user_id, mode, time.time(),
+                 daily_day, daily_day, now.isoformat() if now else None, user_id, mode),
             ).rowcount
         if not claimed:
             raise SyncBusy
@@ -302,13 +319,13 @@ class CardService:
                 connection.execute(
                     "UPDATE card_sync_state SET lock_token = NULL, lease_until = 0 "
                     "WHERE user_id = ? AND mode = ? AND lock_token = ?",
-                    (user_id, self.mode, token),
+                    (user_id, mode, token),
                 )
 
     def _check_token(self, connection, user_id: int, token: str) -> None:
         renewed = connection.execute(
             "UPDATE card_sync_state SET lease_until = ? WHERE user_id = ? AND mode = ? AND lock_token = ?",
-            (time.time() + self._lease_seconds, user_id, self.mode, token),
+            (time.time() + self._lease_seconds, user_id, self.mode_for_user(user_id), token),
         ).rowcount
         if not renewed:
             raise SyncBusy
@@ -318,6 +335,7 @@ class CardService:
             self._check_token(connection, user_id, token)
 
     def overview(self, user_id: int) -> dict:
+        mode = self.mode_for_user(user_id)
         with self.db.read() as connection:
             cards = connection.execute(
                 """
@@ -326,7 +344,7 @@ class CardService:
                 FROM cards WHERE user_id = ? AND mode = ? AND issuer != ?
                   AND (available = 1 OR registered = 1 OR unregistered_at IS NOT NULL) ORDER BY id
                 """,
-                (user_id, self.mode, MANUAL_ISSUER),
+                (user_id, mode, MANUAL_ISSUER),
             ).fetchall()
             links = connection.execute(
                 """SELECT l.issuer, l.linked_at, l.disconnect_pending, l.last_discovered_at, l.last_success_at, l.sync_issue,
@@ -334,13 +352,13 @@ class CardService:
                           SUM(CASE WHEN c.registered=1 AND c.available=0 THEN 1 ELSE 0 END) AS unavailable_cards
                    FROM card_connections l LEFT JOIN cards c USING(user_id, mode, issuer)
                    WHERE l.user_id = ? AND l.mode = ? GROUP BY l.issuer ORDER BY l.linked_at, l.issuer""",
-                (user_id, self.mode),
+                (user_id, mode),
             ).fetchall()
             state = connection.execute(
-                "SELECT last_sync_at FROM card_sync_state WHERE user_id = ? AND mode = ?", (user_id, self.mode),
+                "SELECT last_sync_at FROM card_sync_state WHERE user_id = ? AND mode = ?", (user_id, mode),
             ).fetchone()
         return {
-            "mode": self.mode,
+            "mode": mode,
             "last_sync_at": state["last_sync_at"] if state else None,
             "issuers": [
                 {"code": code, "name": issuer.name, "help_url": issuer.help_url, "help_note": issuer.help_note}
@@ -374,7 +392,7 @@ class CardService:
         with self.db.write() as connection:
             self._check_token(connection, user_id, token)
             connection.execute("UPDATE card_connections SET sync_issue=? WHERE user_id=? AND mode=? AND issuer=?",
-                               (_provider_issue(error), user_id, self.mode, issuer))
+                               (_provider_issue(error), user_id, self.mode_for_user(user_id), issuer))
 
     def connect(self, user_id: int, issuer: str, username: str, password: str) -> dict:
         if issuer not in PASSWORD_ISSUERS:
@@ -382,20 +400,22 @@ class CardService:
         username = username.strip()
         if not username or not password.strip():
             raise InvalidCards("카드사 아이디와 비밀번호를 입력해 주세요.")
+        provider = self.provider_for_user(user_id)
+        mode = provider.mode
         with self._lock(user_id) as token:
             with self.db.read() as connection:
                 current = connection.execute(
-                    "SELECT connected_id FROM card_credentials WHERE user_id = ? AND mode = ?", (user_id, self.mode),
+                    "SELECT connected_id FROM card_credentials WHERE user_id = ? AND mode = ?", (user_id, mode),
                 ).fetchone()
                 linked = connection.execute(
                     "SELECT disconnect_pending FROM card_connections WHERE user_id = ? AND mode = ? AND issuer = ?",
-                    (user_id, self.mode, issuer),
+                    (user_id, mode, issuer),
                 ).fetchone()
             if linked and linked["disconnect_pending"]:
                 raise DisconnectPending
             previous_id = self._decode(current["connected_id"]) if current else None
             try:
-                connected_id = self.provider.link(previous_id, issuer, username, password, existing=bool(linked))
+                connected_id = provider.link(previous_id, issuer, username, password, existing=bool(linked))
             except ProviderError as error:
                 if linked:
                     self._mark_issuer_issue(user_id, token, issuer, error)
@@ -407,14 +427,14 @@ class CardService:
                     INSERT INTO card_credentials(user_id, mode, connected_id) VALUES (?, ?, ?)
                     ON CONFLICT(user_id, mode) DO UPDATE SET connected_id = excluded.connected_id
                     """,
-                    (user_id, self.mode, self.cipher.encrypt(connected_id.encode())),
+                    (user_id, mode, self.cipher.encrypt(connected_id.encode())),
                 )
                 connection.execute(
                     """
                     INSERT INTO card_connections(user_id, mode, issuer, linked_at) VALUES (?, ?, ?, ?)
                     ON CONFLICT(user_id, mode, issuer) DO UPDATE SET linked_at = excluded.linked_at
                     """,
-                    (user_id, self.mode, issuer, self.clock().astimezone(UTC).isoformat()),
+                    (user_id, mode, issuer, self.clock().astimezone(UTC).isoformat()),
                 )
             # Persist the external link before listing cards so a failed listing can be retried using it.
             self._discover(user_id, token, issuer, connected_id)
@@ -425,11 +445,13 @@ class CardService:
         }
 
     def _discover(self, user_id: int, token: str, issuer: str, connected_id: str) -> None:
+        provider = self.provider_for_user(user_id)
+        mode = provider.mode
         try:
-            discovered = self.provider.cards(connected_id, issuer)
+            discovered = provider.cards(connected_id, issuer)
             with self.db.write() as connection:
                 self._check_token(connection, user_id, token)
-                scope = user_id, self.mode, issuer
+                scope = user_id, mode, issuer
                 current_cards = connection.execute(
                     "SELECT source_key, source_number, label, duplicate_index FROM cards "
                     "WHERE user_id = ? AND mode = ? AND issuer = ?", scope,
@@ -439,7 +461,7 @@ class CardService:
                     number_key = normalized_card_number(self._decode(current_card["source_number"]))
                     by_number[number_key].append(current_card)
                 counts = Counter(normalized_card_number(card.number) for card in discovered)
-                if self.mode != "mock" and any(count > 1 for count in counts.values()):
+                if mode != "mock" and any(count > 1 for count in counts.values()):
                     raise ProviderError("CODEF가 동일한 카드번호를 반환했습니다. 카드별 내역을 구분할 수 없습니다.")
                 connection.execute(
                     "UPDATE cards SET available = 0 WHERE user_id = ? AND mode = ? AND issuer = ?", scope,
@@ -462,7 +484,7 @@ class CardService:
                           label = excluded.label, masked_number = excluded.masked_number, available = 1,
                           source_number = excluded.source_number, duplicate_index = excluded.duplicate_index
                         """,
-                        (user_id, self.mode, issuer, card.label, _masked_number(card.number), key,
+                        (user_id, mode, issuer, card.label, _masked_number(card.number), key,
                          self.cipher.encrypt(card.number.encode()), card.duplicate_index),
                     )
                 connection.execute(
@@ -477,7 +499,9 @@ class CardService:
     def disconnect(self, user_id: int, issuer: str) -> dict:
         if issuer not in ISSUERS:
             raise InvalidCards("카드사를 찾을 수 없어요.")
-        scope = (user_id, self.mode, issuer)
+        provider = self.provider_for_user(user_id)
+        mode = provider.mode
+        scope = (user_id, mode, issuer)
         with self._lock(user_id) as token:
             with self.db.write() as connection:
                 self._check_token(connection, user_id, token)
@@ -499,14 +523,14 @@ class CardService:
                         (self.clock().astimezone(UTC).isoformat(), *scope),
                     )
             if linked is not None:
-                self.provider.unlink(self._decode(linked["connected_id"]), issuer)
+                provider.unlink(self._decode(linked["connected_id"]), issuer)
                 with self.db.write() as connection:
                     self._check_token(connection, user_id, token)
                     connection.execute("DELETE FROM card_connections WHERE user_id = ? AND mode = ? AND issuer = ?", scope)
                     connection.execute(
                         """DELETE FROM card_credentials WHERE user_id = ? AND mode = ? AND NOT EXISTS (
                              SELECT 1 FROM card_connections WHERE user_id = ? AND mode = ?)""",
-                        (user_id, self.mode, user_id, self.mode),
+                        (user_id, mode, user_id, mode),
                     )
         return {"ok": True, "issuer": issuer}
 
@@ -530,7 +554,7 @@ class CardService:
                     """UPDATE cards SET registered = 0, unregistered_at = COALESCE(unregistered_at, ?)
                        WHERE id = ? AND user_id = ? AND mode = ? AND issuer != ?
                          AND (registered = 1 OR unregistered_at IS NOT NULL)""",
-                    (self.clock().astimezone(UTC).isoformat(), card_id, user_id, self.mode, MANUAL_ISSUER),
+                    (self.clock().astimezone(UTC).isoformat(), card_id, user_id, self.mode_for_user(user_id), MANUAL_ISSUER),
                 ).rowcount
                 if not changed:
                     raise InvalidCards("등록된 카드를 찾을 수 없어요.")
@@ -577,13 +601,15 @@ class CardService:
         return connection.execute(
             "SELECT c.*, a.connected_id FROM cards c JOIN card_credentials a USING (user_id, mode) "
             "WHERE c.user_id = ? AND c.mode = ? AND c.available = 1 ORDER BY c.id",
-            (user_id, self.mode),
+            (user_id, self.mode_for_user(user_id)),
         ).fetchall()
 
     def _sync(self, user_id: int, token: str, cards: list[sqlite3.Row], *, now: datetime,
               daily_day: str | None = None) -> int:
+        provider = self.provider_for_user(user_id)
+        mode = provider.mode
         if not cards:
-            classify_rules_for_user(self.db, user_id, self.mode)
+            classify_rules_for_user(self.db, user_id, mode)
             return 0
         today = now.astimezone(_KST).date()
         results = []
@@ -597,7 +623,7 @@ class CardService:
             else:
                 floor = start = initial
             history_months = ISSUERS[card["issuer"]].max_history_months
-            if self.mode != "mock" and history_months:
+            if mode != "mock" and history_months:
                 earliest = _shift_months(today, -history_months)
                 if start < earliest:
                     gap = earliest.isoformat()
@@ -609,7 +635,7 @@ class CardService:
                 for first, last in _windows(start, today, card["issuer"]):
                     self._renew(user_id, token)
                     approvals.extend(
-                        item for item in self.provider.approvals(connected_id, card["issuer"], provider_card, first, last)
+                        item for item in provider.approvals(connected_id, card["issuer"], provider_card, first, last)
                         if first <= item.on <= last
                     )
             except ProviderError as error:
@@ -635,26 +661,27 @@ class CardService:
             connection.executemany(
                 """UPDATE card_connections SET last_success_at=?, sync_issue=NULL, last_daily_day=COALESCE(?, last_daily_day)
                    WHERE user_id=? AND mode=? AND issuer=?""",
-                [(last_sync, daily_day, user_id, self.mode, issuer) for issuer in {result[1] for result in results}],
+                [(last_sync, daily_day, user_id, mode, issuer) for issuer in {result[1] for result in results}],
             )
             connection.execute(
                 "UPDATE card_sync_state SET last_sync_at = ? WHERE user_id = ? AND mode = ?",
-                (last_sync, user_id, self.mode),
+                (last_sync, user_id, mode),
             )
         try:
-            classify_rules_for_user(self.db, user_id, self.mode)
+            classify_rules_for_user(self.db, user_id, mode)
         except Exception:
             _LOGGER.warning("Rule classification after sync failed; background worker will retry.")
         return synced_count
 
     def _scheduled_sync(self, user_id: int, now: datetime, day: str) -> bool:
+        mode = self.mode_for_user(user_id)
         try:
             with self._lock(user_id, day, now) as token:
                 with self.db.read() as connection:
                     cards = [row for row in self._sync_cards(connection, user_id) if row["registered"]]
                     synced_today = {row["issuer"] for row in connection.execute(
                         "SELECT issuer FROM card_connections WHERE user_id=? AND mode=? AND last_daily_day=?",
-                        (user_id, self.mode, day),
+                        (user_id, mode, day),
                     )}
                 if not cards:
                     return False
@@ -666,26 +693,27 @@ class CardService:
                     if not issues:
                         connection.execute(
                             """UPDATE card_sync_state SET last_daily_day = ?, failures = 0, next_retry_at = NULL
-                               WHERE user_id = ? AND mode = ?""", (day, user_id, self.mode),
+                               WHERE user_id = ? AND mode = ?""", (day, user_id, mode),
                         )
                         return True
                     row = connection.execute(
-                        "SELECT failures FROM card_sync_state WHERE user_id = ? AND mode = ?", (user_id, self.mode),
+                        "SELECT failures FROM card_sync_state WHERE user_id = ? AND mode = ?", (user_id, mode),
                     ).fetchone()
                     failures = min(row["failures"] + 1, 8)
                     retry = max(now, self.clock().astimezone(UTC)) + timedelta(minutes=min(60, 2 ** failures))
                     connection.execute(
                         "UPDATE card_sync_state SET failures = ?, next_retry_at = ? WHERE user_id = ? AND mode = ?",
-                        (failures, retry.isoformat(), user_id, self.mode),
+                        (failures, retry.isoformat(), user_id, mode),
                     )
                 return False
         except SyncBusy:
             return False
 
     def _ensure_manual_card(self, connection: sqlite3.Connection, user_id: int) -> sqlite3.Row:
+        mode = self.mode_for_user(user_id)
         row = connection.execute(
             "SELECT id, label, issuer FROM cards WHERE user_id = ? AND mode = ? AND issuer = ? AND source_key = 'manual'",
-            (user_id, self.mode, MANUAL_ISSUER),
+            (user_id, mode, MANUAL_ISSUER),
         ).fetchone()
         if row is not None:
             return row
@@ -694,11 +722,11 @@ class CardService:
                    user_id, mode, issuer, label, masked_number, source_key, source_number,
                    duplicate_index, registered, available
                ) VALUES (?, ?, ?, ?, '', 'manual', ?, 1, 1, 0)""",
-            (user_id, self.mode, MANUAL_ISSUER, MANUAL_ISSUER_NAME, self.cipher.encrypt(b"manual")),
+            (user_id, mode, MANUAL_ISSUER, MANUAL_ISSUER_NAME, self.cipher.encrypt(b"manual")),
         )
         return connection.execute(
             "SELECT id, label, issuer FROM cards WHERE user_id = ? AND mode = ? AND issuer = ? AND source_key = 'manual'",
-            (user_id, self.mode, MANUAL_ISSUER),
+            (user_id, mode, MANUAL_ISSUER),
         ).fetchone()
 
     def create_manual_transaction(
@@ -812,12 +840,13 @@ class CardService:
             original_currency, original_amount_minor, fx_rate, fx_rate_date, fx_source,
         )
 
+        mode = self.mode_for_user(user_id)
         with self.db.write() as connection:
             if card_id is not None:
                 card_row = connection.execute(
                     """SELECT id, label, issuer FROM cards
                        WHERE id = ? AND user_id = ? AND mode = ? AND issuer != ?""",
-                    (card_id, user_id, self.mode, MANUAL_ISSUER),
+                    (card_id, user_id, mode, MANUAL_ISSUER),
                 ).fetchone()
                 if card_row is None:
                     raise HTTPException(404, "지정한 카드를 찾을 수 없어요.")
@@ -849,7 +878,7 @@ class CardService:
             cat_source, cat_state = "manual", "classified"
         else:
             try:
-                classify_rules_for_user(self.db, user_id, self.mode)
+                classify_rules_for_user(self.db, user_id, mode)
             except Exception:
                 _LOGGER.warning("Rule classification after manual insert failed; background worker will retry.")
             with self.db.read() as connection:
@@ -900,7 +929,7 @@ class CardService:
                    FROM transactions t
                    JOIN cards c ON c.id = t.card_id AND c.user_id = t.user_id
                    WHERE t.id = ? AND t.user_id = ? AND c.mode = ?""",
-                (transaction_id, user_id, self.mode),
+                (transaction_id, user_id, self.mode_for_user(user_id)),
             ).fetchone()
             if row is None:
                 raise HTTPException(404, "거래를 찾을 수 없어요.")
@@ -1257,7 +1286,8 @@ def run_due_syncs(service: CardService, hour_kst: int, *, now: datetime | None =
             (service.mode,),
         ).fetchall()
     day = local.date().isoformat()
-    return sum(service._scheduled_sync(row["user_id"], now, day) for row in user_ids)
+    return sum(service._scheduled_sync(row["user_id"], now, day)
+               for row in user_ids if not service.is_sandbox_user(row["user_id"]))
 
 
 router = APIRouter(prefix="/api/cards")

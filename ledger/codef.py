@@ -490,6 +490,35 @@ class MockProvider:
         return approvals
 
 
+class DemoMockProvider(MockProvider):
+    mode = "mock"
+
+    _cards = {
+        "0306": (("신한 Mr.Life", "6044"), ("신한 Deep Dream", "8927")),
+        "0303": (("삼성 taptap O", "3105"), ("삼성 iD ON", "7312")),
+        "0304": (("NH 올바른 FLEX", "4618"), ("NH 올바른 POINT 체크", "2890")),
+        "0301": (("KB국민 My WE:SH", "5219"), ("KB국민 노리2 체크", "1408")),
+        "0309": (("카드의정석2", "7741"), ("카드의정석2 SUPER", "3892")),
+        "0305": (("케이뱅크 SIMPLE", "6120"), ("BC 바로 On&Off", "9453")),
+        "0315": (("전북 JB 1st", "4085"),),
+    }
+
+    def link(self, connected_id: str | None, issuer: str, username: str,
+             password: str, *, existing: bool) -> str:
+        if username.strip() != "demo" or password != "demo":
+            raise ProviderError(
+                "카드사 아이디 또는 비밀번호가 올바르지 않습니다. 심사용 테스트 계정은 아이디 demo / 비밀번호 demo로 모의 연결할 수 있어요.",
+                code="CF-03002",
+            )
+        return super().link(connected_id, issuer, username, password, existing=existing)
+
+    def cards(self, connected_id: str, issuer: str) -> list[ProviderCard]:
+        samples = self._cards.get(issuer)
+        if samples is None:
+            return super().cards(connected_id, issuer)
+        return [ProviderCard(f"0000-0000-{issuer}-{suffix}", label) for label, suffix in samples]
+
+
 def create_provider(settings) -> CardProvider:
     if settings.codef_mode == "mock":
         return MockProvider()

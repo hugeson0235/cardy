@@ -238,6 +238,9 @@ def logout(request: Request, response: Response) -> dict:
     if user is not None and hasattr(request.app.state, "chat_store"):
         request.app.state.chat_store.close_for_user(request.app.state.db, user["id"])
     logout_session(request.app.state.db, token)
+    demo_service = getattr(request.app.state, "demo_service", None)
+    if user is not None and demo_service is not None:
+        demo_service.reset_if_demo_user(user["id"])
     response.delete_cookie(SESSION_COOKIE, **_cookie_options(request))
     return {"ok": True}
 

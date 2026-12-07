@@ -8,9 +8,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import cards, categories, chat, dashboard, fx, groups, identity, mcp
+from . import cards, categories, chat, dashboard, demo, fx, groups, identity, mcp
 from .assistant_gateway import LetsurGateway
-from .codef import create_provider
+from .codef import DemoMockProvider, create_provider
 from .config import Settings
 from .db import Database
 
@@ -41,13 +41,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         if not settings.mcp_api_key:
             _LOGGER.warning("MCP_API_KEY is unset. Set it before exposing /mcp publicly.")
-        db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA, fx.SCHEMA)
+        db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA, fx.SCHEMA, demo.SCHEMA)
         cards.migrate_cards(db)
         groups.migrate_groups(db)
         categories.migrate_categories(db)
         fx_service = fx.FxService(db)
         app.state.fx_service = fx_service
-        app.state.card_service = cards.CardService(db, create_provider(settings), settings.cipher(), fx_service=fx_service)
+        demo_service = demo.DemoAccountService(db, settings) if settings.demo_account_email else None
+        card_service = cards.CardService(
+            db, create_provider(settings), settings.cipher(), fx_service=fx_service,
+            sandbox_provider=DemoMockProvider() if demo_service else None,
+            is_sandbox_user=demo_service.is_sandbox_user if demo_service else None,
+        )
+        if demo_service is not None:
+            demo_service.card_service = card_service
+            demo_service.ensure_initialized()
+        app.state.card_service = card_service
+        app.state.demo_service = demo_service
         stopped = asyncio.Event()
         tasks = [asyncio.create_task(categories.category_worker(db, app.state.gateway, stopped, mode=settings.codef_mode))]
         if settings.sync_enabled:

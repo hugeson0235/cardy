@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import type { Category, DashboardCard, DashboardResponse } from "@/lib/api"
+import type { Category, DashboardResponse } from "@/lib/api"
 import { useAuth } from "@/hooks/use-auth"
 import { primaryTotal } from "@/lib/format"
 import { isGroup, number, shortDate, won, type Filters } from "./ledger-data"
@@ -16,8 +16,6 @@ export interface FilterControls {
   clear: () => void
 }
 
-const cardName = (card: DashboardCard) => card.owner_name ? card.owner_name + " · " + card.name : card.name
-
 export function TableFilters({ filters, change, search, onSearch, clear, categories, overview, result }: FilterControls & {
   categories: Category[]; overview: DashboardResponse; result: DashboardResponse
 }) {
@@ -27,14 +25,16 @@ export function TableFilters({ filters, change, search, onSearch, clear, categor
   const unclassified = filters.major === "unclassified"
   const major = categories.find(category => category.id === filters.major)
   const selectedMember = members?.find(member => String(member.id) === filters.member)
-  const cards = overview.cards.filter(card => !filters.member || String(card.owner_id) === filters.member)
+  const cards = members
+    ? (selectedMember ? overview.cards.filter(card => String(card.owner_id) === filters.member) : [])
+    : overview.cards
   const selectedCard = cards.find(card => String(card.id) === filters.card)
   const labels: Record<keyof Filters, string> = {
     q: filters.q,
     major: unclassified ? "미분류" : major?.name ?? "",
     minor: filters.minor === "unspecified" ? "소분류 없음" : major?.minors.find(minor => minor.id === filters.minor)?.name ?? "",
     member: selectedMember ? memberName(selectedMember) : filters.member,
-    card: selectedCard ? cardName(selectedCard) : filters.card,
+    card: selectedCard ? selectedCard.name : filters.card,
     date: filters.date ? shortDate(filters.date) : "",
   }
   const active = (Object.keys(filters) as (keyof Filters)[]).filter(key => filters[key])
@@ -56,18 +56,15 @@ export function TableFilters({ filters, change, search, onSearch, clear, categor
           <SelectItem value="unspecified">소분류 없음</SelectItem>
         </SelectContent>
       </Select>
-      {members && <Select value={filters.member || "all"} onValueChange={value => {
-        const member = value === "all" ? "" : value
-        change({ member, card: member && String(selectedCard?.owner_id) !== member ? "" : filters.card })
-      }}>
+      {members && <Select value={filters.member || "all"} onValueChange={value => change({ member: value === "all" ? "" : value })}>
         <SelectTrigger aria-label="구성원 필터" className="min-w-24 max-w-full"><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem value="all">전체 구성원</SelectItem>
           {members.map(member => <SelectItem key={member.id} value={String(member.id)}>{memberName(member)}</SelectItem>)}
         </SelectContent>
       </Select>}
-      <Select value={filters.card || "all"} onValueChange={value => change({ card: value === "all" ? "" : value })}>
+      <Select disabled={Boolean(members) && !selectedMember} value={filters.card || "all"} onValueChange={value => change({ card: value === "all" ? "" : value })}>
         <SelectTrigger aria-label="카드 필터" className="min-w-24 max-w-full"><SelectValue /></SelectTrigger>
-        <SelectContent><SelectItem value="all">전체 카드</SelectItem>{cards.map(card => <SelectItem key={card.id} value={String(card.id)}>{cardName(card)}</SelectItem>)}</SelectContent>
+        <SelectContent><SelectItem value="all">전체 카드</SelectItem>{cards.map(card => <SelectItem key={card.id} value={String(card.id)}>{card.name}</SelectItem>)}</SelectContent>
       </Select>
     </div>
     {active.length > 0 && <div className="grid gap-2">

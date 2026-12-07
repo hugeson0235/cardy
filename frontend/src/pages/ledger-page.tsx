@@ -63,7 +63,12 @@ function Ledger({ groupId, onCurrentMonth }: LedgerProps) {
   useEffect(() => { if (rawMonth !== null && !month) setQuery({ month: null }, { replace: true }) }, [rawMonth, month])
 
   const change = useCallback((patch: Partial<Filters>) => {
-    setFilters(old => ({ ...old, minor: patch.major !== undefined ? "" : old.minor, ...patch }))
+    setFilters(old => ({
+      ...old,
+      minor: patch.major !== undefined ? "" : old.minor,
+      card: patch.member !== undefined ? "" : old.card,
+      ...patch,
+    }))
     if (patch.q !== undefined) setSearch(patch.q)
     setPagination(old => ({ ...old, pageIndex: 0 }))
   }, [])
@@ -83,7 +88,7 @@ function Ledger({ groupId, onCurrentMonth }: LedgerProps) {
   const fetchTable = useCallback(() => request({
     month, q: filters.q, major_id: filters.major, minor_id: filters.minor,
     member_id: groupId && filters.member ? Number(filters.member) : undefined,
-    card_id: filters.card ? Number(filters.card) : undefined,
+    card_id: (!groupId || filters.member) && filters.card ? Number(filters.card) : undefined,
     date: filters.date, limit: pagination.pageSize, offset: pagination.pageIndex * pagination.pageSize,
   }), [month, groupId, request, filters, pagination])
   const overviewRequest = useRequest(fetchOverview, version)

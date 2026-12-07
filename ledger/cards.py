@@ -1327,7 +1327,8 @@ def connect_cards(body: ConnectRequest, request: Request):
     except SyncBusy:
         raise HTTPException(409, detail="카드 조회가 진행 중입니다. 잠시 후 다시 시도해 주세요.") from None
     except ProviderError as error:
-        raise HTTPException(502, detail=_provider_message(error)) from None
+        status = 400 if error.code in {"CF-03002", "CF-12108"} else 502
+        raise HTTPException(status, detail=_provider_message(error)) from None
 
 
 @router.delete("/connections/{issuer}")
@@ -1353,7 +1354,8 @@ def register_cards(body: RegisterRequest, request: Request):
     except SyncBusy:
         raise HTTPException(409, detail="카드 조회가 진행 중입니다. 잠시 후 다시 시도해 주세요.") from None
     except ProviderError as error:
-        raise HTTPException(502, detail=_provider_message(error)) from None
+        status = 400 if error.code in {"CF-03002", "CF-12108"} else 502
+        raise HTTPException(status, detail=_provider_message(error)) from None
 
 
 @router.post("/refresh")
@@ -1366,7 +1368,8 @@ def refresh_cards(request: Request, issuer: Annotated[str | None, Query(pattern=
     except SyncBusy:
         raise HTTPException(409, detail="카드 조회가 진행 중입니다. 잠시 후 다시 시도해 주세요.") from None
     except ProviderError as error:
-        raise HTTPException(502, detail=_provider_message(error)) from None
+        status = 400 if error.code in {"CF-03002", "CF-12108"} else 502
+        raise HTTPException(status, detail=_provider_message(error)) from None
 
 
 @router.delete("/{card_id}/registration")

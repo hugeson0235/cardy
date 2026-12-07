@@ -272,7 +272,7 @@ class DemoAccountTest(unittest.TestCase):
         response = self.client.post("/api/cards/connections", json={
             "issuer": "0304", "username": "wrong-card-user", "password": "wrong-card-password",
         })
-        self.assertIn("CF-03002", self.assert_json(response, 502)["detail"])
+        self.assertIn("CF-03002", self.assert_json(response, 400)["detail"])
         self.assertNotIn("wrong-card", response.text)
         token = self.call("auth_login", **DEMO_LOGIN)["session_token"]
         self.call("cards_connect", session_token=token, error=True, issuer="0304", username="test",

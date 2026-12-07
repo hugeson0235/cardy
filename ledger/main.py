@@ -39,8 +39,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        if not settings.mcp_api_key:
-            _LOGGER.warning("MCP_API_KEY is unset. Set it before exposing /mcp publicly.")
         db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA, fx.SCHEMA, demo.SCHEMA)
         cards.migrate_cards(db)
         groups.migrate_groups(db)

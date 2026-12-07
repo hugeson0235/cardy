@@ -112,7 +112,7 @@ output: "Safety & Live UI Output" {
 entry.session -> reasoning.cardy
 reasoning.cardy -> output.guardrails
 reasoning.cardy -> mcp: {
-  target-arrowhead.label: "Streamable HTTP /mcp · X-MCP-API-Key"
+  target-arrowhead.label: "Streamable HTTP /mcp · session_token"
 }
 mcp -> output.web: {
   source-arrowhead.label: "실시간 상태 갱신"

@@ -166,9 +166,16 @@ class McpTest(unittest.TestCase):
         self.assert_empty(client.delete("/mcp", headers=headers), 204)
 
     def test_origins_and_browser_csrf_are_independent(self):
-        # Public deployments fail closed without MCP_API_KEY and only accept PUBLIC_ORIGIN.
-        keyless_public = self.make_client(public_origin="https://cardy.example.test")
-        self.assert_json(keyless_public.post("/mcp", json=rpc("ping")), 401)
+        # Public deployments allow keyless MCP connections while still enforcing PUBLIC_ORIGIN.
+        keyless_public = self.make_client(public_origin="https://cardy.example.test", secure_cookie=True)
+        self.assertEqual(self.assert_json(keyless_public.post("/mcp", json=rpc("ping")))["result"], {})
+        self.assertEqual(
+            self.assert_json(keyless_public.post("/mcp", json=rpc("ping"),
+                                                 headers={"Origin": "https://cardy.example.test"}))["result"],
+            {},
+        )
+        self.assert_json(keyless_public.post("/mcp", json=rpc("ping"),
+                                             headers={"Origin": "https://evil.example.test"}), 403)
 
         client = self.make_client(public_origin="https://cardy.example.test", mcp_api_key="pub-key")
         for origin in (None, "https://cardy.example.test"):

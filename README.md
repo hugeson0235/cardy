@@ -159,7 +159,7 @@
 
 - **세션 격리**: 웹 로그인은 `HttpOnly` 세션 쿠키를 사용하며, `/api/chat` 백엔드 프록시는 대화 전용 단기 토큰(2시간 TTL)을 별도 발급합니다. 새 대화 초기화 또는 웹 로그아웃 시 즉시 폐기됩니다.
 - **멀티에이전트 계층 분리**: Be My Agent 추론 계층의 메인 오케스트레이터 **`cardy`** 아래에 **`scanner`**(Vision 영수증·외화 OCR), **`categorizer`**(11대분류·32소분류 자동 분류), **`retriever`**(국내 7개 카드사 혜택·전월 실적 Knowledge RAG) 서브에이전트를 분리하고, 외부 MCP 실행(`Streamable HTTP /mcp` · 23개 도구)은 **`cardy`** 가 일원화해 통제합니다. ([멀티에이전트 가이드](docs/be-myagent-multi-agent.md) · [7개 카드사 Knowledge 문서](docs/knowledge/korean-cards-benefits.md))
-- **응답 비밀정보 마스킹 & 출력 가드레일**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, `BMA_API_KEY`, `MCP_API_KEY` 원문이 포함되면 안전한 안내 문구로 즉시 치환하며, Be My Agent Builder에서 개인정보(PII) 및 토큰·비밀번호 출력 차단 가드레일과 함께 동작합니다. ([단일 에이전트 연결 가이드](docs/be-myagent-guide.md#4-복사해서-쓸-에이전트-지시문))
+- **응답 비밀정보 마스킹 & 출력 가드레일**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, `BMA_API_KEY` (및 선택적 `MCP_API_KEY`) 원문이 포함되면 안전한 안내 문구로 즉시 치환하며, Be My Agent Builder에서 개인정보(PII) 및 토큰·비밀번호 출력 차단 가드레일과 함께 동작합니다. ([단일 에이전트 연결 가이드](docs/be-myagent-guide.md#4-복사해서-쓸-에이전트-지시문))
 
 ---
 
@@ -186,7 +186,7 @@
 | **그룹** | **7개** · `/api/groups`, `invite-code`, `join`, `leave`, `members` 등 | **7개** · `groups_list`, `groups_create`, `groups_detail`, `groups_create_invite_code`, `groups_join`, `groups_leave`, `groups_remove_member` |
 | **웹 채팅** | **3개** · `/api/chat/status`, `/api/chat`, `/api/chat/{conversation_id}` | — |
 
-REST API 26개 외에 상태 확인용 `GET /healthz`를 제공합니다. Be My Agent Builder는 `X-MCP-API-Key` 헤더로 `/mcp`에 연결합니다. 도구 인자와 플로우 구성은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md)를 참고하세요.
+REST API 26개 외에 상태 확인용 `GET /healthz`를 제공합니다. 외부 MCP 서버(`/mcp`)는 별도 API 키 없이 Streamable HTTP URL만으로 바로 연결할 수 있으며, 각 사용자 데이터는 `auth_login` / `auth_register`로 발급받은 `session_token`으로 보호됩니다 *(선택적으로 `MCP_API_KEY` 서버 보호도 지원)*. 도구 인자와 플로우 구성은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md)를 참고하세요.
 
 <details>
 <summary><strong>프로젝트 디렉터리 구조 보기</strong></summary>
@@ -206,6 +206,7 @@ cardy/
 │   ├── fx.py                # 결제 당일 과거 환율 조회 및 SQLite 캐시 (원화 변환)
 │   ├── dashboard.py         # 개인·그룹 월별 지출 집계 및 거래 필터 조회
 │   ├── groups.py            # 그룹 생성, 초대 코드, 멤버 관리
+│   ├── demo.py              # 선택형 심사용 테스트 계정 샌드박스 (로그아웃 시 자동 초기화)
 │   ├── chat.py              # Be My Agent 인증 채팅 프록시 & 대화 세션 스토어
 │   ├── mcp.py               # Streamable HTTP /mcp 서버 (도구 23개)
 │   ├── db.py                # SQLite 연결 관리
@@ -221,7 +222,7 @@ cardy/
 │   ├── knowledge/              # retriever 서브에이전트용 국내 7개 카드사 혜택 Knowledge 문서
 │   ├── be-myagent-guide.md     # Be My Agent MCP 연동 및 단일 에이전트 가이드
 │   └── be-myagent-multi-agent.md # 멀티에이전트(cardy·scanner·categorizer·retriever) 가이드
-├── tests/                   # 백엔드 단위·통합 테스트 (121개)
+├── tests/                   # 백엔드 단위·통합 테스트 (134개)
 ├── .env.example
 └── LICENSE
 ```
@@ -267,9 +268,11 @@ npm --prefix frontend run publish:ui
 | | `CODEF_CLIENT_ID`, `CODEF_CLIENT_SECRET`, `CODEF_PUBLIC_KEY` | *(빈 값)* | `mock` 외 모드에서 필수인 CODEF 인증 정보 |
 | | `CODEF_TIMEOUT_SECONDS` | `45` | CODEF 요청 제한 시간 (1~300초) |
 | | `SYNC_ENABLED`, `SYNC_HOUR_KST`, `SYNC_INTERVAL_SECONDS` | `true`, `4`, `60` | 일일 예약 거래 동기화 설정 (한국시간 기준) |
-| **MCP / AI 채팅** | `MCP_API_KEY` | *(빈 값)* | `/mcp` 서버 인증 키 (`PUBLIC_ORIGIN` 또는 `SESSION_COOKIE_SECURE=true` 환경에서는 필수) |
+| **MCP / AI 채팅** | `MCP_API_KEY` | *(빈 값)* | 선택형 `/mcp` 서버 인증 키 (비워 두면 API 키 없이 연결 가능, 사용자별 `session_token` 인증 유지) |
 | | `BMA_AGENT_URL`, `BMA_API_KEY` | *(빈 값)* | 웹 내장 `Cardy Agent` 채팅에서 호출할 배포된 Be My Agent URL과 API 키 |
 | | `BMA_TIMEOUT_SECONDS` | `60` | Be My Agent 응답 대기 제한 시간 (5~300초) |
+| **테스트 샌드박스** | `DEMO_ACCOUNT_EMAIL`, `DEMO_ACCOUNT_PASSWORD` | *(빈 값)* | 선택형 심사용 테스트 계정 (둘 다 설정 시 전용 모의 모드 및 로그아웃 자동 초기화 활성화) |
+| | `DEMO_ACCOUNT_NAME`, `DEMO_INVITE_CODE` | `심사위원`, `TEST-TEST` | 심사용 테스트 계정 표시 이름 및 참여 테스트용 고정 그룹 초대 코드 |
 | **AI 자동 분류** | `LETSUR_BASE_URL` | `https://gw.letsur.ai/v1` | 선택형 AI 분류 게이트웨이 HTTPS 기본 URL |
 | | `LETSUR_API_KEY`, `LETSUR_MODEL` | *(빈 값)* | 선택형 AI 분류 API 키 및 모델 코드 |
 
@@ -280,7 +283,7 @@ npm --prefix frontend run publish:ui
 ## 테스트 및 빌드 검증
 
 ```bash
-# 백엔드 단위·통합 테스트 (121개)
+# 백엔드 단위·통합 테스트 (134개)
 .venv/bin/python -m unittest discover -s tests -v
 
 # 프런트엔드 타입체크 및 프로덕션 빌드

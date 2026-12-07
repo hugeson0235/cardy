@@ -363,7 +363,7 @@ def _api_key_allowed(request: Request) -> bool:
     settings = request.app.state.settings
     key = settings.mcp_api_key.encode()
     if not key:
-        return not (settings.public_origin or settings.secure_cookie)
+        return True
     header_key = request.headers.get("x-mcp-api-key", "")
     scheme, _, bearer_key = request.headers.get("authorization", "").partition(" ")
     return hmac.compare_digest(header_key.encode(), key) or (

@@ -2,13 +2,14 @@
 
 ## 1. Cardy 서버 실행
 
-[README의 실행 절차](../README.md)에 따라 Python 의존성을 설치합니다. `openssl rand -hex 32`로 키를 생성하고 저장소 루트의 `.env`에 다음 값을 설정합니다.
+[README의 실행 절차](../README.md)에 따라 Python 의존성을 설치하고 저장소 루트의 `.env`에 다음 값을 설정합니다.
 
 ```dotenv
-MCP_API_KEY=<생성한 키>
 PUBLIC_ORIGIN=https://hwangjang.com
 SESSION_COOKIE_SECURE=true
 CODEF_MODE=mock
+# 선택: 서버 자체를 고정 키로 제한할 때만 설정 (비워 두면 API 키 없이 /mcp 연결 가능)
+# MCP_API_KEY=
 ```
 
 `/cardy` 경로에 배포할 때는 HTTPS 리버스 프록시에서 `/cardy` 요청을 `/cardy/`로 리다이렉트하고, `/cardy/` 하위 요청은 `/cardy` 접두사를 제거한 뒤 Uvicorn에 전달하도록 설정합니다.
@@ -22,13 +23,13 @@ CODEF_MODE=mock
 > **시연·보안 참고**:
 > - 채팅으로 비밀번호를 입력해 가입·카드 연결하는 시연은 일회용 테스트 계정과 `CODEF_MODE=mock` 환경을 권장합니다.
 > - 이전 버전(선택 공유 규칙 DB)에서 MVP(그룹 전체 공유)로 전환할 때는 기존 회원의 과거 거래가 의도치 않게 노출되지 않도록 새 SQLite DB 경로(`DATABASE_PATH`)로 시작하세요.
-> - `PUBLIC_ORIGIN` 또는 `SESSION_COOKIE_SECURE=true`가 설정된 공개 배포에서는 `MCP_API_KEY`가 비어 있으면 `/mcp`가 자동으로 차단됩니다.
+> - `/mcp`는 별도 API 키 없이 연결할 수 있으며, 로그인·가입을 제외한 모든 도구는 사용자별 `session_token`으로 보호됩니다. 서버 접근 자체를 키로 제한하고 싶을 때만 `.env`에 `MCP_API_KEY`를 설정하세요.
 
 ## 2. 외부 MCP 등록
 
 1. Be My Agent Builder에서 **리소스 → MCP Server → 외부 MCP 연결**을 엽니다.
 2. 서버 이름을 `Cardy`로 지정하고, URL에 `https://hwangjang.com/cardy/mcp`를 입력합니다. 전송 방식을 선택할 수 있으면 **Streamable HTTP**를 선택합니다.
-3. 헤더 이름은 `X-MCP-API-Key`, 값은 `.env`에 설정한 `MCP_API_KEY`로 입력합니다.
+3. 인증 헤더는 별도로 설정하지 않아도 됩니다 *(서버 `.env`에 `MCP_API_KEY`를 설정한 경우에만 `X-MCP-API-Key` 헤더 입력)*.
 4. 연결을 저장하고 `auth_register`, `cards_list`, `dashboard_personal`, `transaction_create` 등 Cardy 도구 **23개**가 표시되는지 확인합니다.
 
 ## 3. Builder 플로우 구성
@@ -47,7 +48,7 @@ CODEF_MODE=mock
 ```text
 당신은 Cardy 가계부 에이전트입니다. 한국어로 응답하고 Cardy 도구 결과에 근거해 거래와 작업 결과를 안내하세요.
 
-1. 사용자가 신규 가입을 요청하면 auth_register, 기존 계정 로그인을 요청하면 auth_login을 호출하세요. 성공 결과의 session_token을 해당 사용자의 세션 컨텍스트에 저장하고 이후 모든 인증 필요 도구의 session_token에 자동으로 넣으세요. 사용자마다 토큰을 따로 유지하세요. 로그아웃에 성공하거나 세션이 만료되면 토큰을 지우고, 이후 작업에 로그인 또는 가입이 필요하다고 안내하세요. 비밀번호, 토큰, MCP API 키는 채팅 응답에 표시하지 마세요. 비밀번호는 필요한 도구 호출에만 전달하세요.
+1. 사용자가 신규 가입을 요청하면 auth_register, 기존 계정 로그인을 요청하면 auth_login을 호출하세요. 성공 결과의 session_token을 해당 사용자의 세션 컨텍스트에 저장하고 이후 모든 인증 필요 도구의 session_token에 자동으로 넣으세요. 사용자마다 토큰을 따로 유지하세요. 로그아웃에 성공하거나 세션이 만료되면 토큰을 지우고, 이후 작업에 로그인 또는 가입이 필요하다고 안내하세요. 비밀번호, 토큰, API 키 등 비밀정보는 채팅 응답에 표시하지 마세요. 비밀번호는 필요한 도구 호출에만 전달하세요.
 
 2. 사용자가 카드사 웹 아이디나 비밀번호를 잊었다면 cards_list의 issuers에서 해당 카드사의 help_url과 help_note를 찾아 공식 복구 링크와 이용 방법을 안내하세요. 결과의 mode가 mock이면 예시 아이디 test와 예시 비밀번호 test로 샘플 카드와 거래를 체험할 수 있다고 덧붙이세요. 실제 카드사 모드에서는 공식 사이트에서 복구한 카드사 웹 아이디와 비밀번호를 사용하도록 안내하세요.
 

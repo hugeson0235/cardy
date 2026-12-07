@@ -62,7 +62,7 @@ export function ConnectDrawer({ data, initialIssuer, reload, onClose }: {
   return <Viewer title={cards ? "등록할 카드 선택" : "카드사 연결"} description={cards ? company?.name + "에서 가져올 카드를 선택해 주세요." : "카드사 홈페이지 아이디로 연결해요"} busy={busy} onClose={onClose}>
     {cards === null ? <form autoComplete="off" onSubmit={connect}><FieldGroup>
       {(data.mode === "mock" || data.mode === "sandbox") && <Alert><Info /><AlertDescription>{data.mode === "mock"
-        ? "모의 모드예요. 아이디와 비밀번호에 각각 demo를 입력하면 예시 카드가 나와요."
+        ? "모의 모드예요. 아이디와 비밀번호에 각각 test를 입력하면 예시 카드가 나와요."
         : "CODEF 테스트 환경이에요. 테스트용 카드사 계정으로 연결해 주세요."}</AlertDescription></Alert>}
       <Field>
         <FieldLabel htmlFor="card-site-issuer">카드사</FieldLabel>

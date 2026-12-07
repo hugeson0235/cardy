@@ -15,10 +15,10 @@ from ledger.config import Settings
 from ledger.main import create_app
 
 
-DEMO_LOGIN = {"email": "reviewer@example.test", "password": "test-reviewer-password"}
+DEMO_LOGIN = {"email": "test@test.com", "password": "test"}
 NORMAL_LOGIN = {"email": "ordinary@example.test", "password": "test-ordinary-password"}
-MOCK_LOGIN = {"username": "demo", "password": "demo"}
-INVITE = "CARD-Y26A"
+MOCK_LOGIN = {"username": "test", "password": "test"}
+INVITE = "TEST-TEST"
 NOW = datetime(2026, 12, 7, 3, tzinfo=UTC)
 UNCLASSIFIED = {
     "블루보틀 성수": 13500,
@@ -63,16 +63,17 @@ class DemoSettingsTest(unittest.TestCase):
 
         settings = self.from_env(
             DEMO_ACCOUNT_EMAIL=DEMO_LOGIN["email"],
-            DEMO_ACCOUNT_PASSWORD=DEMO_LOGIN["password"],
+            DEMO_ACCOUNT_PASSWORD="secret-reviewer-password",
             DEMO_ACCOUNT_NAME="테스트 심사위원",
             DEMO_INVITE_CODE="TE5T-A23Z",
         )
         settings.validate()
         self.assertEqual(settings.demo_account_email, DEMO_LOGIN["email"])
-        self.assertEqual(settings.demo_account_password, DEMO_LOGIN["password"])
+        self.assertEqual(settings.demo_account_password, "secret-reviewer-password")
         self.assertEqual(settings.demo_account_name, "테스트 심사위원")
         self.assertEqual(settings.demo_invite_code, "TE5T-A23Z")
-        self.assertNotIn(DEMO_LOGIN["password"], repr(settings))
+        self.assertNotIn("demo_account_password", repr(settings))
+        self.assertNotIn("secret-reviewer-password", repr(settings))
 
     def test_invalid_demo_configuration_fails_validation(self):
         valid = {
@@ -83,9 +84,9 @@ class DemoSettingsTest(unittest.TestCase):
             {"DEMO_ACCOUNT_EMAIL": ""},
             {"DEMO_ACCOUNT_PASSWORD": ""},
             {"DEMO_ACCOUNT_EMAIL": "invalid-email"},
-            {"DEMO_ACCOUNT_PASSWORD": "short"},
-            {"DEMO_INVITE_CODE": "CARD-Y26"},
-            *({"DEMO_INVITE_CODE": f"CARD-Y26{character}"} for character in "0OI1"),
+            {"DEMO_ACCOUNT_PASSWORD": "x" * 1025},
+            {"DEMO_INVITE_CODE": "TEST-TES"},
+            *({"DEMO_INVITE_CODE": f"TEST-TE2{character}"} for character in "0OI1"),
         ):
             with self.subTest(fields=invalid), self.assertRaises(ValueError):
                 self.from_env(**(valid | invalid)).validate()
@@ -104,16 +105,19 @@ class DemoMockProviderTest(unittest.TestCase):
         }
         self.assertEqual(set(expected), set(cards.PASSWORD_ISSUERS))
         provider = DemoMockProvider()
-        connected_id = provider.link(None, "0301", " demo ", "demo", existing=False)
+        connected_id = provider.link(None, "0301", " test ", "test", existing=False)
         self.assertTrue(connected_id.startswith("demo-"))
         for issuer, samples in expected.items():
             with self.subTest(issuer=issuer):
-                self.assertEqual(provider.link(connected_id, issuer, "demo", "demo", existing=True), connected_id)
+                self.assertEqual(provider.link(connected_id, issuer, "test", "test", existing=True), connected_id)
                 self.assertEqual([(card.label, card.number) for card in provider.cards(connected_id, issuer)],
                                  [(label, f"0000-0000-{issuer}-{last_four}") for label, last_four in samples])
                 with self.assertRaises(ProviderError) as rejected:
-                    provider.link(connected_id, issuer, "demo", "demo ", existing=True)
+                    provider.link(connected_id, issuer, "test", "test ", existing=True)
                 self.assertEqual(rejected.exception.code, "CF-03002")
+                with self.assertRaises(ProviderError) as rejected_demo:
+                    provider.link(connected_id, issuer, "demo", "demo", existing=True)
+                self.assertEqual(rejected_demo.exception.code, "CF-03002")
 
 
 class DemoAccountTest(unittest.TestCase):
@@ -271,7 +275,7 @@ class DemoAccountTest(unittest.TestCase):
         self.assertIn("CF-03002", self.assert_json(response, 502)["detail"])
         self.assertNotIn("wrong-card", response.text)
         token = self.call("auth_login", **DEMO_LOGIN)["session_token"]
-        self.call("cards_connect", session_token=token, error=True, issuer="0304", username="demo",
+        self.call("cards_connect", session_token=token, error=True, issuer="0304", username="test",
                   password="wrong-card-password")
         self.assertEqual({link["issuer"] for link in self.call("cards_list", session_token=token)["connections"]},
                          {"0303", "0306"})

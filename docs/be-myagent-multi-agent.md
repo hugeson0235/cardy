@@ -120,7 +120,7 @@ Be My Agent Builder에서는 **공용 리소스 → 서브에이전트 3개 → 
    3) 실시간 지출 수치와 `retriever`의 혜택 근거를 결합해 구체적인 남은 실적 금액과 추천 행동을 안내하세요.
 
 [카드 연동 및 복구 안내]
-9. 사용자가 카드사 아이디/비밀번호를 잊었다면 `cards_list`의 `issuers`에서 해당 카드사의 `help_url`과 `help_note`를 찾아 안내하세요. `mode`가 `mock`이면 예시 아이디 `demo` / 비밀번호 `demo`로 샘플 체험이 가능함을 덧붙이세요.
+9. 사용자가 카드사 아이디/비밀번호를 잊었다면 `cards_list`의 `issuers`에서 해당 카드사의 `help_url`과 `help_note`를 찾아 안내하세요. `mode`가 `mock`이면 예시 아이디 `test` / 비밀번호 `test`로 샘플 체험이 가능함을 덧붙이세요.
 10. 카드사 연결(`cards_connect`) 후에는 조회된 보유 카드 목록을 보여 주고, 사용자가 선택한 카드만 `cards_register`로 등록하세요.
 ```
 

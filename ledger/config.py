@@ -51,7 +51,7 @@ class Settings:
     demo_account_email: str = ""
     demo_account_password: str = field(default="", repr=False)
     demo_account_name: str = "심사위원"
-    demo_invite_code: str = "CARD-Y26A"
+    demo_invite_code: str = "TEST-TEST"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "demo_account_email", self.demo_account_email.strip())
@@ -118,8 +118,8 @@ class Settings:
                 normalize_email(self.demo_account_email)
             except HTTPException:
                 raise ValueError("DEMO_ACCOUNT_EMAIL must be a valid email address") from None
-            if not 8 <= len(self.demo_account_password) <= 1024:
-                raise ValueError("DEMO_ACCOUNT_PASSWORD must be between 8 and 1024 characters")
+            if not 1 <= len(self.demo_account_password) <= 1024:
+                raise ValueError("DEMO_ACCOUNT_PASSWORD must be between 1 and 1024 characters")
             if not 1 <= len(self.demo_account_name) <= 80:
                 raise ValueError("DEMO_ACCOUNT_NAME must be between 1 and 80 characters")
             invite = "".join(self.demo_invite_code.replace("-", "").split())

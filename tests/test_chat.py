@@ -1,3 +1,4 @@
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -192,6 +193,74 @@ class ChatProxyTests(unittest.TestCase):
             # Web logout revokes User A's active chat token
             self.assertEqual(client_a.post("/api/auth/logout").status_code, 200)
             self.assertIsNone(get_user_by_token(app.state.db, token_a))
+
+    def test_chat_forwards_validated_images_to_bma_files_payload(self) -> None:
+        png_1x1 = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        png_b64 = base64.b64encode(png_1x1).decode("ascii")
+        _, client = self._client(configured=True)
+        with client:
+            self._register(client, "photo@example.com", "영수증")
+            res = client.post("/api/chat", json={
+                "message": "",
+                "images": [{
+                    "filename": "../receipt 01.png",
+                    "mime_type": "image/png",
+                    "data_base64": png_b64,
+                }],
+            })
+            self.assertEqual(res.status_code, 200, res.text)
+            sent_body = self.mock.requests[0]["body"]
+            self.assertIn("files", sent_body)
+            self.assertEqual(len(sent_body["files"]), 1)
+            self.assertEqual(sent_body["files"][0]["filename"], "receipt 01.png")
+            self.assertEqual(sent_body["files"][0]["mime_type"], "image/png")
+            self.assertEqual(sent_body["files"][0]["data_base64"], png_b64)
+            self.assertIn("첨부 이미지: 1장", sent_body["input_value"])
+            self.assertIn("첨부한 이미지를 확인해 주세요.", sent_body["input_value"])
+
+    def test_chat_rejects_spoofed_oversized_and_empty_image_requests(self) -> None:
+        _, client = self._client(configured=True)
+        png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        with client:
+            self._register(client, "badphoto@example.com", "검증")
+            # Empty message and no images -> 422
+            self.assertEqual(client.post("/api/chat", json={"message": "   "}).status_code, 422)
+            # Spoofed magic bytes (plain text pretending to be PNG) -> 422
+            spoofed = base64.b64encode(b"not actually a png file").decode("ascii")
+            res_spoof = client.post("/api/chat", json={
+                "message": "봐줘",
+                "images": [{"filename": "fake.png", "mime_type": "image/png", "data_base64": spoofed}],
+            })
+            self.assertEqual(res_spoof.status_code, 422)
+            # >5 MiB image -> 413
+            huge = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * (5 * 1024 * 1024 + 10)).decode("ascii")
+            res_huge = client.post("/api/chat", json={
+                "message": "큰 사진",
+                "images": [{"filename": "big.png", "mime_type": "image/png", "data_base64": huge}],
+            })
+            self.assertEqual(res_huge.status_code, 413)
+            # >4 images -> 422
+            res_many = client.post("/api/chat", json={
+                "message": "다섯장",
+                "images": [{"filename": f"{i}.png", "mime_type": "image/png", "data_base64": png_b64} for i in range(5)],
+            })
+            self.assertEqual(res_many.status_code, 422)
+            # PNG magic prefix without IHDR structure -> 422
+            trunc_png = base64.b64encode(b"\x89PNG\r\n\x1a\n1234").decode("ascii")
+            res_trunc = client.post("/api/chat", json={
+                "message": "잘린 PNG",
+                "images": [{"filename": "evil.html", "mime_type": "image/png", "data_base64": trunc_png}],
+            })
+            self.assertEqual(res_trunc.status_code, 422)
+            # Valid PNG with .html filename -> sanitized to .png extension
+            res_ext = client.post("/api/chat", json={
+                "message": "확장자",
+                "images": [{"filename": "receipt.html", "mime_type": "image/png", "data_base64": png_b64}],
+            })
+            self.assertEqual(res_ext.status_code, 200)
+            self.assertEqual(self.mock.requests[-1]["body"]["files"][0]["filename"], "receipt.png")
 
 
 if __name__ == "__main__":

@@ -58,7 +58,7 @@
 
 | 대화로 움직이는 가계부 | 국내 카드 거래 자동 수집 |
 | --- | --- |
-| **Cardy Agent**가 자연어 요청에 맞는 한국어 MCP 도구 21개를 호출해 지출 요약, 거래 새로고침, 분류 수정, 그룹 가계부 생성을 수행합니다. 작업이 완료되면 웹 화면이 자동으로 갱신됩니다. | **CODEF**로 연결한 카드사에서 원하는 카드만 선택해 등록할 수 있습니다. 기본 설정으로 매일 한국시간 오전 4시 동기화를 확인하며, 원할 때 수동 새로고침도 지원합니다. |
+| **Cardy Agent**가 자연어 요청과 영수증 사진 첨부에 맞춰 한국어 MCP 도구 23개를 호출해 지출 요약, 거래 새로고침, 분류 수정, 수동 거래 등록, 그룹 가계부 생성을 수행합니다. 작업이 완료되면 웹 화면이 자동으로 갱신됩니다. | **CODEF**로 연결한 카드사에서 원하는 카드만 선택해 등록할 수 있습니다. 해외 외화 결제는 카드사 원화 금액을 우선 사용하고, 없을 때는 결제 당일 환율로 자동 원화 변환해 기록합니다. |
 | **한국 소비 패턴 맞춤 자동 분류** | **함께 쓰는 그룹 가계부** |
 | 가맹점 근거 분석과 선택형 AI 분류 워커를 조합해 거래를 **11개 대분류 · 32개 소분류**로 자동 정리합니다. 사용자가 한 번 수동으로 수정한 분류는 최우선으로 유지됩니다. | 초대 코드로 그룹에 참여하면 멤버들의 카드 거래가 그룹 가계부에 함께 집계됩니다. 그룹장이 코드를 발급·재발급하고 구성원을 관리하며, 모든 거래에 소유자가 표시됩니다. |
 
@@ -68,7 +68,7 @@
 
 ### 1. Cardy Agent — 플로팅에서 전체화면으로
 
-우하단 플로팅 위젯과 좌측 사이드바의 전체화면 `#/chat`을 오가도 진행 중인 대화와 작성 중인 입력이 그대로 이어집니다. 공식 `shadcn/ui`와 `shadcn AI Elements` 컴포넌트로 구성해 데스크톱·모바일 모두 일관된 대화 경험을 제공합니다.
+우하단 플로팅 위젯과 좌측 사이드바의 전체화면 `#/chat`을 오가도 진행 중인 대화·입력·첨부 사진이 그대로 이어집니다. 공식 `shadcn/ui`와 `shadcn AI Elements`(`Attachment`, `Prompt Input`, `Message`)로 구성해 영수증 사진 첨부와 라이트·다크·Notion 10색 테마를 일관되게 지원합니다.
 
 <p align="center">
   <img src="docs/assets/mockup-agent.png" alt="Cardy Agent 플로팅 및 전체화면 채팅 목업" width="100%" />
@@ -127,11 +127,11 @@ flowchart LR
 
 ## API 및 MCP 구성
 
-| 도메인 | REST API (24개) | Streamable HTTP `/mcp` (한국어 도구 21개) |
+| 도메인 | REST API (26개) | Streamable HTTP `/mcp` (한국어 도구 23개) |
 | --- | --- | --- |
 | **인증** | **4개** · `/api/auth/register`, `login`, `logout`, `me` | **4개** · `auth_register`, `auth_login`, `auth_logout`, `auth_me` |
 | **카드** | **6개** · `/api/cards`, `connections`, `register`, `refresh` 등 | **6개** · `cards_list`, `connect`, `disconnect`, `register`, `unregister`, `refresh` |
-| **분류** | **2개** · `/api/categories`, `/api/transactions/{id}/category` | **2개** · `categories_list`, `transaction_update_category` |
+| **거래 · 분류** | **4개** · `/api/categories`, `/api/transactions` (수동 등록·삭제·분류 수정) | **4개** · `categories_list`, `transaction_update_category`, `transaction_create`, `transaction_delete` |
 | **대시보드** | **2개** · `/api/dashboard/personal`, `/api/dashboard/groups/{id}` | **2개** · `dashboard_personal`, `dashboard_group` |
 | **그룹** | **7개** · `/api/groups`, `invite-code`, `join`, `leave`, `members` 등 | **7개** · `groups_list`, `create`, `detail`, `create_invite_code`, `join`, `leave`, `remove_member` |
 | **웹 채팅** | **3개** · `/api/chat/status`, `/api/chat`, `/api/chat/{id}` | — |
@@ -153,10 +153,11 @@ cardy/
 │   ├── categories.py        # 11개 대분류·32개 소분류 체계 및 자동 분류 워커
 │   ├── category_evidence.py # 가맹점 기반 휴리스틱 분류 근거 추출
 │   ├── assistant_gateway.py # 선택형 OpenAI 호환 AI 분류 클라이언트
+│   ├── fx.py                # 결제 당일 과거 환율 조회 및 SQLite 캐시 (원화 변환)
 │   ├── dashboard.py         # 개인·그룹 월별 지출 집계 및 거래 필터 조회
 │   ├── groups.py            # 그룹 생성, 초대 코드, 멤버 관리
 │   ├── chat.py              # Be My Agent 인증 채팅 프록시 & 대화 세션 스토어
-│   ├── mcp.py               # Streamable HTTP /mcp 서버 (도구 21개)
+│   ├── mcp.py               # Streamable HTTP /mcp 서버 (도구 23개)
 │   ├── db.py                # SQLite 연결 관리
 │   └── static/              # FastAPI가 서빙하는 UI 빌드 산출물 위치
 ├── frontend/                # React + TypeScript + Vite + shadcn/ui 웹 앱
@@ -167,7 +168,7 @@ cardy/
 ├── docs/
 │   ├── assets/              # README UI/UX 목업 이미지 및 데모 영상
 │   └── be-myagent-guide.md  # Be My Agent 연동 및 시스템 지시문 가이드
-├── tests/                   # 백엔드 단위·통합 테스트 (101개)
+├── tests/                   # 백엔드 단위·통합 테스트 (121개)
 ├── .env.example
 └── LICENSE
 ```
@@ -226,7 +227,7 @@ npm --prefix frontend run publish:ui
 ## 테스트 및 빌드 검증
 
 ```bash
-# 백엔드 단위·통합 테스트 (101개)
+# 백엔드 단위·통합 테스트 (121개)
 .venv/bin/python -m unittest discover -s tests -v
 
 # 프런트엔드 타입체크 및 프로덕션 빌드

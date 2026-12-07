@@ -23,6 +23,8 @@ API_ROUTES = {
     ("POST", "/api/cards/refresh"),
     ("GET", "/api/categories"),
     ("PUT", "/api/transactions/{transaction_id}/category"),
+    ("POST", "/api/transactions"),
+    ("DELETE", "/api/transactions/{transaction_id}"),
     ("GET", "/api/dashboard/personal"),
     ("GET", "/api/dashboard/groups/{group_id}"),
     ("GET", "/api/groups"),

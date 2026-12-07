@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictFloat, StrictInt, ValidationError
 
 from . import cards, categories, dashboard, groups, identity
 from .codef import ProviderError
@@ -73,6 +73,29 @@ class CategoryInput(SessionInput):
     minor_id: str | None = Field(default=None, max_length=40)
 
 
+class TransactionCreateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_token: str = Field(description="auth_login 또는 auth_register가 반환한 현재 사용자의 세션 토큰")
+    occurred_on: str = Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+                             description="결제 날짜 (YYYY-MM-DD)")
+    occurred_at: str = Field(default="", max_length=8, description="결제 시각 (HH:MM 또는 HH:MM:SS, 선택)")
+    merchant: str = Field(min_length=1, max_length=200, description="가맹점 이름")
+    amount: StrictInt | StrictFloat | str = Field(description="결제 금액 (통화 기본 단위. 예: KRW 15000, USD 12.50)")
+    currency: str = Field(default="KRW", min_length=3, max_length=3,
+                          description="결제 통화 ISO 3자리 코드 (기본 KRW. 예: USD, JPY, EUR)")
+    krw_amount: int | None = Field(default=None, ge=1, le=2**62 - 1,
+                                   description="영수증·카드사에 표시된 원화 금액이 있으면 우선 입력 (없으면 결제 당일 환율 자동 적용)")
+    card_id: RecordId | None = Field(default=None, description="연결할 내 카드 ID (생략하면 직접 입력 계정으로 기록)")
+    kind: Literal["purchase", "installment", "cash_advance"] = Field(default="purchase", description="거래 유형")
+    major_id: str | None = Field(default=None, max_length=40, description="대분류 ID (생략 시 자동 분류)")
+    minor_id: str | None = Field(default=None, max_length=40, description="소분류 ID (선택)")
+
+
+class TransactionDeleteInput(SessionInput):
+    transaction_id: RecordId
+
+
 class DashboardInput(SessionInput, dashboard.DashboardQuery):
     pass
 
@@ -120,6 +143,9 @@ TOOLS = {
     "categories_list": Tool(SessionInput, "거래에 지정할 수 있는 대분류와 소분류의 이름 및 ID를 조회합니다."),
     "transaction_update_category": Tool(CategoryInput, "내 거래의 대분류와 소분류를 직접 수정합니다. 분류를 지우려면 "
                                                        "대분류와 소분류에 null을 사용하세요."),
+    "transaction_create": Tool(TransactionCreateInput, "영수증·현금·해외 지출 등 수동 거래를 내 가계부에 직접 등록합니다. "
+                                                       "외화 거래는 원화 금액(krw_amount)이 있으면 우선 사용하고, 없으면 결제 당일 환율로 원화 변환해 기록합니다."),
+    "transaction_delete": Tool(TransactionDeleteInput, "직접 등록한 수동 거래를 삭제합니다. 카드사에서 자동으로 가져온 거래는 삭제할 수 없습니다."),
     "dashboard_personal": Tool(DashboardInput, "내 가계부의 월별 지출 합계, 전월 비교, 카테고리 집계와 거래 목록을 "
                                                "조회합니다. 가맹점, 대분류, 소분류, 카드, 날짜 검색과 거래 목록 페이지 이동을 지원합니다."),
     "dashboard_group": Tool(GroupDashboardInput, "내가 속한 그룹 구성원 전체의 카드 거래와 멤버별 지출을 조회합니다. "
@@ -180,6 +206,10 @@ def _run_tool(request: Request, name: str, user: dict | None, args: dict):
             return {"categories": categories.list_category_catalog()}
         case "transaction_update_category":
             return categories.set_manual_category(db, user_id, mode, **args)
+        case "transaction_create":
+            return service.create_manual_transaction(user_id, **args)
+        case "transaction_delete":
+            return service.delete_manual_transaction(user_id, args["transaction_id"])
         case "dashboard_personal":
             today = service.clock().astimezone(dashboard._KST).date()
             return dashboard.get_personal_dashboard(db, mode, user_id, today, **args)

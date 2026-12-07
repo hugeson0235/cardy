@@ -88,6 +88,12 @@ export interface Transaction extends UpdateCategoryRequest {
   status: "approved" | "canceled" | "partially_canceled"
   kind: "purchase" | "installment" | "cash_advance"
   net_estimated: boolean
+  original_currency?: string | null
+  original_amount_minor?: number | null
+  fx_rate?: number | null
+  fx_rate_date?: string | null
+  fx_source?: string
+  entry_source?: "sync" | "manual"
   card_id: number
   card_name: string
   issuer: string
@@ -150,10 +156,17 @@ export interface ChatContext {
   group_id?: number
 }
 
+export interface ChatImagePayload {
+  filename: string
+  mime_type: "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+  data_base64: string
+}
+
 export interface ChatRequest {
   message: string
   conversation_id?: string | null
   context?: ChatContext
+  images?: ChatImagePayload[]
 }
 
 export function getChatStatus() {

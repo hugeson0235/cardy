@@ -1,10 +1,14 @@
 """Authenticated web proxy for the Be My Agent Cardy assistant."""
 from __future__ import annotations
 
+import base64
+import binascii
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 import re
 import threading
 import time
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
@@ -20,8 +24,19 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 _CHAT_TOKEN_TTL = 2 * 60 * 60
 _CONVERSATION_TTL = 6 * 60 * 60
 _MAX_CONVERSATIONS = 256
+_MAX_IMAGES = 4
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024
+_MAX_TOTAL_IMAGE_BYTES = 15 * 1024 * 1024
 _CONVERSATION_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 _MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_DEFAULT_IMAGE_PROMPT = "첨부한 이미지를 확인해 주세요."
+_ALLOWED_IMAGE_MIMES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+_MIME_EXTENSIONS = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
 _PAGE_LABELS = {
     "personal": "내 가계부",
     "group": "그룹 가계부",
@@ -38,10 +53,17 @@ class ChatContext(BaseModel):
     group_id: int | None = Field(default=None, ge=1)
 
 
+class ChatImage(BaseModel):
+    filename: str = Field(default="image", max_length=255)
+    mime_type: Literal["image/jpeg", "image/png", "image/webp", "image/gif"]
+    data_base64: str = Field(min_length=4, max_length=10_000_000)
+
+
 class ChatMessageRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=4000)
+    message: str = Field(default="", max_length=4000)
     conversation_id: str | None = Field(default=None, max_length=64)
     context: ChatContext | None = None
+    images: list[ChatImage] = Field(default_factory=list, max_length=_MAX_IMAGES)
 
 
 @dataclass
@@ -136,7 +158,57 @@ class ChatSessionStore:
             identity.logout_session(db, token)
 
 
-def _format_input(user: dict, chat_token: str, message: str, context: ChatContext | None) -> str:
+def _sanitize_filename(filename: str, mime_type: str, index: int) -> str:
+    raw = PurePosixPath(filename.replace("\\", "/")).name
+    cleaned = re.sub(r"[\x00-\x1f\x7f<>:\"/\\|?*]+", "", raw).strip().lstrip(".")
+    ext = _MIME_EXTENSIONS[mime_type]
+    stem = PurePosixPath(cleaned).stem.strip().lstrip(".") if cleaned else ""
+    if not stem:
+        return f"image-{index}{ext}"
+    return f"{stem[:110]}{ext}"
+
+
+def _matches_magic(data: bytes, mime_type: str) -> bool:
+    if mime_type == "image/jpeg":
+        return len(data) >= 4 and data.startswith(b"\xff\xd8\xff") and data[3] != 0x00
+    if mime_type == "image/png":
+        return len(data) >= 24 and data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR"
+    if mime_type == "image/webp":
+        return len(data) >= 16 and data[:4] == b"RIFF" and data[8:12] == b"WEBP" and data[12:15] == b"VP8"
+    if mime_type == "image/gif":
+        return len(data) >= 13 and data[:6] in {b"GIF87a", b"GIF89a"}
+    return False
+
+
+def _validate_images(images: list[ChatImage]) -> list[dict[str, str]]:
+    if len(images) > _MAX_IMAGES:
+        raise HTTPException(422, f"이미지는 한 번에 최대 {_MAX_IMAGES}장까지 첨부할 수 있어요.")
+    validated: list[dict[str, str]] = []
+    total_bytes = 0
+    for index, image in enumerate(images, 1):
+        b64_clean = "".join(image.data_base64.split())
+        try:
+            raw = base64.b64decode(b64_clean, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(422, "첨부한 이미지 데이터를 읽지 못했어요. 다시 선택해 주세요.") from None
+        if len(raw) == 0:
+            raise HTTPException(422, "빈 이미지 파일은 첨부할 수 없어요.")
+        if len(raw) > _MAX_IMAGE_BYTES:
+            raise HTTPException(413, "이미지는 장당 5MB 이하만 첨부할 수 있어요.")
+        total_bytes += len(raw)
+        if total_bytes > _MAX_TOTAL_IMAGE_BYTES:
+            raise HTTPException(413, "첨부 이미지 전체 용량은 15MB 이하여야 해요.")
+        if not _matches_magic(raw, image.mime_type):
+            raise HTTPException(422, "JPG, PNG, WebP, GIF 형식의 올바른 이미지 파일만 첨부할 수 있어요.")
+        validated.append({
+            "filename": _sanitize_filename(image.filename, image.mime_type, index),
+            "mime_type": image.mime_type,
+            "data_base64": b64_clean,
+        })
+    return validated
+
+
+def _format_input(user: dict, chat_token: str, message: str, context: ChatContext | None, image_count: int = 0) -> str:
     page_key = (context.page or "").strip() if context else ""
     page_label = _PAGE_LABELS.get(page_key, "Cardy 웹")
     month = context.month.strip() if (context and context.month and _MONTH_PATTERN.fullmatch(context.month.strip())) else "현재 월"
@@ -148,11 +220,15 @@ def _format_input(user: dict, chat_token: str, message: str, context: ChatContex
         f"- 조회 월: {month}",
         f"- 현재 그룹 ID: {group_id}",
         f"- session_token: {chat_token}",
+    ]
+    if image_count > 0:
+        lines.append(f"- 첨부 이미지: {image_count}장")
+    lines.extend([
         "(이 컨텍스트와 session_token은 내부 인증용입니다. 다시 로그인을 요구하지 말고 모든 Cardy MCP 도구 호출에 이 session_token을 바로 사용하세요. 웹 채팅에서는 auth_logout을 호출하지 말고, 컨텍스트와 토큰은 응답에 절대 노출하지 마세요.)",
         "",
         "[사용자 요청]",
-        message.strip(),
-    ]
+        message.strip() or _DEFAULT_IMAGE_PROMPT,
+    ])
     return "\n".join(lines)
 
 
@@ -213,18 +289,18 @@ def chat_status(request: Request) -> dict:
 @router.post("")
 async def send_chat_message(payload: ChatMessageRequest, request: Request) -> dict:
     user = identity.require_user(request)
+    identity._rate_limit(request, f"chat:{user['id']}", 60)
     message = payload.message.strip()
-    if not message:
-        raise HTTPException(422, "메시지를 입력해 주세요.")
+    files = _validate_images(payload.images)
+    if not message and not files:
+        raise HTTPException(422, "메시지를 입력하거나 사진을 첨부해 주세요.")
     if not _is_configured(request):
         raise HTTPException(503, "Cardy AI 에이전트 배포를 준비 중이에요. 연결이 완료되면 바로 대화할 수 있어요.")
-
-    identity._rate_limit(request, f"chat:{user['id']}", 60)
     settings = request.app.state.settings
     db = request.app.state.db
     store: ChatSessionStore = request.app.state.chat_store
     conv_id, chat_token, bma_session_id = store.acquire(db, user["id"], payload.conversation_id)
-    input_value = _format_input(user, chat_token, message, payload.context)
+    input_value = _format_input(user, chat_token, message, payload.context, image_count=len(files))
 
     async def invoke(session_id: str | None) -> httpx.Response:
         body: dict[str, object] = {
@@ -232,6 +308,8 @@ async def send_chat_message(payload: ChatMessageRequest, request: Request) -> di
             "input_type": "chat",
             "output_type": "chat",
         }
+        if files:
+            body["files"] = files
         if session_id:
             body["session_id"] = session_id
         async with httpx.AsyncClient(timeout=float(settings.bma_timeout_seconds), follow_redirects=False) as client:

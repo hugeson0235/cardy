@@ -29,7 +29,7 @@ CODEF_MODE=mock
 1. Be My Agent Builder에서 **리소스 → MCP Server → 외부 MCP 연결**을 엽니다.
 2. 서버 이름을 `Cardy`로 지정하고, URL에 `https://hwangjang.com/cardy/mcp`를 입력합니다. 전송 방식을 선택할 수 있으면 **Streamable HTTP**를 선택합니다.
 3. 헤더 이름은 `X-MCP-API-Key`, 값은 `.env`에 설정한 `MCP_API_KEY`로 입력합니다.
-4. 연결을 저장하고 `auth_register`, `cards_list`, `dashboard_personal` 등 Cardy 도구 21개가 표시되는지 확인합니다.
+4. 연결을 저장하고 `auth_register`, `cards_list`, `dashboard_personal`, `transaction_create` 등 Cardy 도구 **23개**가 표시되는지 확인합니다.
 
 ## 3. Builder 플로우 구성
 
@@ -40,7 +40,7 @@ CODEF_MODE=mock
                      └──────→ 채팅 출력
 ```
 
-채팅 입력과 사용자별 세션 컨텍스트를 에이전트에 연결합니다. 등록한 Cardy 리소스의 MCP 도구를 에이전트에 추가하고 응답을 채팅 출력에 연결합니다. 아래 지시문을 에이전트의 시스템 지시문에 붙여 넣습니다.
+채팅 입력과 사용자별 세션 컨텍스트를 에이전트에 연결합니다. 웹 채팅에서 영수증 등 사진을 보내려면 **채팅 입력** 노드의 **`파일 첨부` 토글을 켜세요(ON)**. 등록한 Cardy 리소스의 MCP 도구를 에이전트에 추가하고 응답을 채팅 출력에 연결합니다. 아래 지시문을 에이전트의 시스템 지시문에 붙여 넣습니다.
 
 ## 4. 복사해서 쓸 에이전트 지시문
 
@@ -56,9 +56,11 @@ CODEF_MODE=mock
 4. 카드사 연결 해제, 카드 등록 해제, 그룹 탈퇴, 멤버 내보내기를 실행하기 전에 대상과 효과를 말하고 한 번 확인하세요. 사용자가 승인하면 해당 도구를 한 번 호출하세요. 멤버를 내보낼 때는 기존 초대 코드도 무효화된다고 알려 주세요.
 
 5. 그룹 참여 전 기존에 가져온 거래를 포함한 모든 카드 거래가 그룹 멤버에게 공유된다고 안내하세요. 사용자가 참여에 동의하면 groups_join을 호출하세요. 그룹 거래를 보여 줄 때는 거래의 소유자와 현재 조회 조건을 함께 알려 주세요.
+
+6. 사용자가 영수증 사진을 보내거나 현금·해외 지출 기록을 요청하면 가맹점, 날짜, 금액, 통화를 읽어 transaction_create로 등록하세요. 외화 영수증에 원화 금액이 함께 적혀 있으면 krw_amount로 전달하고, 원화 금액이 없으면 currency와 amount만 넘겨 결제 당일 환율로 자동 원화 변환되게 하세요. 수동 등록 거래 삭제(transaction_delete)를 요청받으면 대상 거래를 한 번 확인한 뒤 실행하세요.
 ```
 
-## 5. MCP 도구 21개
+## 5. MCP 도구 23개
 
 `auth_register`, `auth_login`을 제외한 모든 도구는 `session_token`을 받습니다. 표의 `?`는 생략할 수 있는 입력입니다.
 
@@ -76,6 +78,8 @@ CODEF_MODE=mock
 | `cards_refresh` | `issuer?` | 최신 거래 갱신 |
 | `categories_list` | | 대분류·소분류 조회 |
 | `transaction_update_category` | `transaction_id`, `major_id`, `minor_id?` | 내 거래 분류 수정 |
+| `transaction_create` | `occurred_on`, `merchant`, `amount`, `currency?`, `krw_amount?`, `occurred_at?`, `card_id?`, `kind?`, `major_id?`, `minor_id?` | 수동 거래 등록 (외화는 `krw_amount` 우선, 미제공 시 결제 당일 환율로 원화 변환) |
+| `transaction_delete` | `transaction_id` | 직접 등록한 수동 거래 삭제 (카드사 동기화 거래는 삭제 불가) |
 | `dashboard_personal` | `month?`, `q?`, `major_id?`, `date?`, `limit?`, `offset?` | 개인 지출과 거래 조회 |
 | `dashboard_group` | `group_id`, `month?`, `q?`, `major_id?`, `date?`, `limit?`, `offset?` | 그룹 전체 지출과 거래 조회 |
 | `groups_list` | | 내 그룹 목록 조회 |

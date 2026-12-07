@@ -17,7 +17,8 @@ from ledger.main import create_app
 TOOL_NAMES = {
     "auth_register", "auth_login", "auth_logout", "auth_me",
     "cards_list", "cards_connect", "cards_disconnect", "cards_register", "cards_unregister", "cards_refresh",
-    "categories_list", "transaction_update_category", "dashboard_personal", "dashboard_group",
+    "categories_list", "transaction_update_category", "transaction_create", "transaction_delete",
+    "dashboard_personal", "dashboard_group",
     "groups_list", "groups_create", "groups_detail", "groups_create_invite_code", "groups_join", "groups_leave",
     "groups_remove_member",
 }
@@ -112,7 +113,7 @@ class McpTest(unittest.TestCase):
         responses = self.assert_json(response)
         self.assertEqual([item["id"] for item in responses], ["first", 2])
         self.assertEqual(responses[0]["result"], {})
-        self.assertEqual(len(responses[1]["result"]["tools"]), 21)
+        self.assertEqual(len(responses[1]["result"]["tools"]), len(TOOL_NAMES))
         self.assert_empty(self.client.post("/mcp", headers=headers, json=[notification, notification]), 202)
         # 2025-06-18 forbids JSON-RPC batch arrays, and oversized batches are rejected.
         self.assertEqual(
@@ -190,7 +191,7 @@ class McpTest(unittest.TestCase):
 
     def test_tools_list_exposes_21_korean_tools_with_object_schemas(self):
         tools = self.assert_json(self.client.post("/mcp", json=rpc("tools/list")))["result"]["tools"]
-        self.assertEqual(len(tools), 21)
+        self.assertEqual(len(tools), len(TOOL_NAMES))
         self.assertEqual({tool["name"] for tool in tools}, TOOL_NAMES)
         for tool in tools:
             with self.subTest(tool=tool["name"]):

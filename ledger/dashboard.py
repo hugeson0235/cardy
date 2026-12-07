@@ -13,7 +13,7 @@ from pydantic import AliasChoices, BaseModel, Field, ValidationError, field_vali
 from .db import Database
 from .groups import RecordId, _membership
 from .identity import require_user
-from .issuers import ISSUERS
+from .issuers import issuer_display_name
 
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -144,6 +144,8 @@ def _query_rows(
     return connection.execute(
         f"""SELECT t.id, t.occurred_on, t.occurred_at, t.merchant, t.currency,
                    t.amount_minor, t.net_minor, t.status, t.kind, t.net_estimated,
+                   t.original_currency, t.original_amount_minor, t.fx_rate, t.fx_rate_date,
+                   t.fx_source, t.entry_source,
                    t.card_id, c.label AS card_name, c.issuer, tc.major_id, tc.minor_id,
                    COALESCE(tc.source, 'none') AS category_source,
                    CASE WHEN tc.reason_code = 'unclassified_confirmed' THEN 'unclassified'
@@ -196,8 +198,7 @@ def _scope_cards(connection: sqlite3.Connection, mode: str, user_id: int, group_
     result = []
     for row in rows:
         card = dict(row)
-        issuer = ISSUERS.get(card["issuer"])
-        card["issuer_name"] = issuer.name if issuer else card["issuer"]
+        card["issuer_name"] = issuer_display_name(card["issuer"])
         result.append(card)
     return result
 
@@ -248,9 +249,13 @@ def _dashboard(
                 _count(by_member[row["owner_id"]], row)
             if query.offset <= total < query.offset + query.limit:
                 transaction = dict(row)
-                issuer = ISSUERS.get(row["issuer"])
-                transaction["issuer_name"] = issuer.name if issuer else row["issuer"]
+                transaction["issuer_name"] = issuer_display_name(row["issuer"])
                 transaction["net_estimated"] = bool(row["net_estimated"])
+                if not row["original_currency"]:
+                    for key in ("original_currency", "original_amount_minor", "fx_rate", "fx_rate_date", "fx_source"):
+                        del transaction[key]
+                if row["entry_source"] == "sync":
+                    del transaction["entry_source"]
                 if group_id is None:
                     del transaction["owner_id"], transaction["owner_name"]
                 transactions.append(transaction)

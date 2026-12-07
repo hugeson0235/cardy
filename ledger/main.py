@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import cards, categories, chat, dashboard, groups, identity, mcp
+from . import cards, categories, chat, dashboard, fx, groups, identity, mcp
 from .assistant_gateway import LetsurGateway
 from .codef import create_provider
 from .config import Settings
@@ -41,14 +41,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         if not settings.mcp_api_key:
             _LOGGER.warning("MCP_API_KEY is unset. Set it before exposing /mcp publicly.")
-        db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA)
+        db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA, fx.SCHEMA)
         cards.migrate_cards(db)
         groups.migrate_groups(db)
         categories.migrate_categories(db)
-        app.state.card_service = cards.CardService(db, create_provider(settings), settings.cipher())
+        fx_service = fx.FxService(db)
+        app.state.fx_service = fx_service
+        app.state.card_service = cards.CardService(db, create_provider(settings), settings.cipher(), fx_service=fx_service)
         stopped = asyncio.Event()
         tasks = [asyncio.create_task(categories.category_worker(db, app.state.gateway, stopped, mode=settings.codef_mode))]
         if settings.sync_enabled:
+            tasks.append(asyncio.create_task(asyncio.to_thread(fx_service.backfill_foreign_transactions)))
             tasks.append(asyncio.create_task(_schedule(app.state.card_service, settings, stopped)))
         try:
             yield
@@ -81,8 +84,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if root_path and path.startswith(f"{root_path}/"):
             path = path[len(root_path):]
         is_api = path.startswith("/api/")
+        content_length = request.headers.get("content-length")
+        max_body = 22 * 1024 * 1024 if path == "/api/chat" else 2 * 1024 * 1024
+        too_large = False
+        if is_api and request.method not in _SAFE_METHODS and content_length:
+            try:
+                too_large = int(content_length) > max_body
+            except ValueError:
+                too_large = False
         if is_api and request.method not in _SAFE_METHODS and (cross_site or (origin and origin != expected)):
             response = JSONResponse({"detail": "다른 사이트에서 보낸 요청은 허용되지 않습니다."}, status_code=403)
+        elif too_large:
+            response = JSONResponse({"detail": "요청 용량이 허용 한도를 초과했어요."}, status_code=413)
         else:
             response = await call_next(request)
         if is_api or path == "/mcp":
@@ -99,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(identity.router)
     app.include_router(cards.router)
+    app.include_router(cards.transactions_router)
     app.include_router(groups.router)
     app.include_router(categories.router)
     app.include_router(dashboard.router)

@@ -62,3 +62,13 @@ ISSUERS = {
 
 
 PASSWORD_ISSUERS = {code: issuer for code, issuer in ISSUERS.items() if issuer.supports_password_only}
+
+MANUAL_ISSUER = "manual"
+MANUAL_ISSUER_NAME = "직접 입력"
+
+
+def issuer_display_name(code: str) -> str:
+    if code == MANUAL_ISSUER:
+        return MANUAL_ISSUER_NAME
+    issuer = ISSUERS.get(code)
+    return issuer.name if issuer else code

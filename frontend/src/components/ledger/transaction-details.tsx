@@ -65,6 +65,17 @@ function Detail({ label, value }: { label: string; value: React.ReactNode }) {
   return <div className="flex items-start justify-between gap-4"><dt className="shrink-0 text-muted-foreground">{label}</dt><dd className="text-right font-medium">{value}</dd></div>
 }
 
+function fxSourceLabel(item: Transaction) {
+  if (item.fx_source === "issuer") return "카드사 원화 기준"
+  if (item.fx_source === "manual") return "직접 입력 원화 기준"
+  if (item.fx_rate != null) {
+    const decimals = item.fx_rate < 1 ? 4 : item.fx_rate < 10 ? 3 : 2
+    const rateText = "₩" + item.fx_rate.toLocaleString("ko-KR", { maximumFractionDigits: decimals })
+    return item.fx_rate_date ? `${item.fx_rate_date} 환율 (${rateText})` : `당일 환율 (${rateText})`
+  }
+  return "결제 당일 환율"
+}
+
 export function TableCellViewer({ item }: { item: Transaction }) {
   const mobile = useIsMobile()
   return <Drawer direction={mobile ? "bottom" : "right"}>
@@ -78,6 +89,12 @@ export function TableCellViewer({ item }: { item: Transaction }) {
         <dl className="grid gap-3">
           <Detail label="금액" value={<span className="text-xl tabular-nums">{formatMoney(item.net_minor, item.currency)}</span>} />
           {item.net_minor !== item.amount_minor && <Detail label="원래 금액" value={formatMoney(item.amount_minor, item.currency)} />}
+          {item.original_currency && item.original_amount_minor != null && (
+            <>
+              <Detail label="원래 외화" value={<span className="tabular-nums">{formatMoney(item.original_amount_minor, item.original_currency)}</span>} />
+              <Detail label="환율 기준" value={fxSourceLabel(item)} />
+            </>
+          )}
           <Detail label="카드" value={item.card_name} /><Detail label="카드사" value={item.issuer_name} />
           {item.owner_id != null && <Detail label="구성원" value={item.owner_name} />}
           <Detail label="거래 상태" value={statuses[item.status]} /><Detail label="거래 유형" value={kinds[item.kind]} />

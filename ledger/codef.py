@@ -5,7 +5,7 @@ from base64 import b64decode, b64encode
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, time, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import re
 from threading import Lock
@@ -59,6 +59,11 @@ class Approval:
     approval_no: str
     net_estimated: bool = False
     reversal: bool = False
+    original_currency: str | None = None
+    original_amount_minor: int | None = None
+    fx_rate: float | None = None
+    fx_rate_date: str | None = None
+    fx_source: str = ""
 
 
 class CardProvider(Protocol):
@@ -144,11 +149,12 @@ def parse_approval(record: dict, issuer: str = "") -> Approval | None:
 
     currency = _text(record, "resAccountCurrency").upper()
     raw_amount = _text(record, "resUsedAmount")
+    raw_krw_amount = _text(record, "resKRWAmt")
     if not currency:
         if _text(record, "resHomeForeignType") != "2":
             currency = "KRW"
-        elif _text(record, "resKRWAmt"):
-            raw_amount = _text(record, "resKRWAmt")
+        elif raw_krw_amount:
+            raw_amount = raw_krw_amount
             currency = "KRW"
         else:
             raise ProviderError("CODEF 응답의 해외 결제 통화를 확인할 수 없습니다.")
@@ -185,9 +191,37 @@ def parse_approval(record: dict, issuer: str = "") -> Approval | None:
     else:
         net = max(0, amount - canceled_amount) if status == "partially_canceled" else amount
 
+    original_currency: str | None = None
+    original_amount_minor: int | None = None
+    fx_rate: float | None = None
+    fx_rate_date: str | None = None
+    fx_source = ""
+
+    if currency != "KRW" and raw_krw_amount:
+        try:
+            krw_total = abs(_minor_units(raw_krw_amount, "KRW"))
+        except ProviderError:
+            krw_total = 0
+        if krw_total > 0:
+            original_currency = currency
+            original_amount_minor = amount
+            places = 0 if currency in _ZERO_DECIMAL else 3 if currency in _THREE_DECIMAL else 4 if currency in {"CLF", "UYW"} else 2
+            if amount > 0:
+                major_foreign = Decimal(amount).scaleb(-places)
+                fx_rate = float((Decimal(krw_total) / major_foreign).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP))
+                krw_net = int((Decimal(krw_total) * Decimal(net) / Decimal(amount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            else:
+                krw_net = 0
+            currency = "KRW"
+            amount = krw_total
+            net = krw_net
+            fx_rate_date = day.isoformat()
+            fx_source = "issuer"
+
     return Approval(
         day, occurred_at, merchant, currency, amount, net, status, kind,
         _text(record, "resApprovalNo"), estimated, reversal,
+        original_currency, original_amount_minor, fx_rate, fx_rate_date, fx_source,
     )
 
 

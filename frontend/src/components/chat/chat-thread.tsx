@@ -47,8 +47,16 @@ export function ChatThread({ messages, pending, error, fullscreen = false, onRet
           className={fullscreen ? "mx-auto w-full max-w-3xl gap-4 px-4 py-6 md:px-6" : "gap-4 p-4"}>
           {messages.map(msg => <MessageScrollerItem key={msg.id} messageId={msg.id} scrollAnchor={msg.role === "user"}>
             {msg.role === "user"
-              ? <Message align="end"><MessageContent><Bubble align="end" variant="muted">
-                <BubbleContent className="whitespace-pre-wrap">{msg.text}</BubbleContent>
+              ? <Message align="end"><MessageContent><Bubble align="end" variant="muted" className="flex flex-col gap-2">
+                {msg.images && msg.images.length > 0 && (
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {msg.images.map(img => (
+                      <img key={img.id} src={img.previewUrl} alt={img.filename}
+                        className="h-24 w-24 rounded-lg border border-border/60 object-cover" />
+                    ))}
+                  </div>
+                )}
+                {msg.text && <BubbleContent className="whitespace-pre-wrap">{msg.text}</BubbleContent>}
               </Bubble></MessageContent></Message>
               : <Message><MessageContent className="gap-2">
                 <ReplyText text={msg.text} />

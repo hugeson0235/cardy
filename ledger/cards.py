@@ -4,7 +4,8 @@ from __future__ import annotations
 from calendar import monthrange
 from collections import Counter, defaultdict
 from contextlib import contextmanager
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time as dt_time, timedelta
+from decimal import Decimal, InvalidOperation, Overflow, ROUND_HALF_UP
 from hashlib import sha256
 import json
 import logging
@@ -17,13 +18,14 @@ from zoneinfo import ZoneInfo
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Path, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictFloat, StrictInt
 
-from .categories import classify_rules_for_user
+from .categories import MAJOR_NAMES, _MINOR_PARENTS, classify_rules_for_user, set_manual_category
 from .codef import Approval, CardProvider, ProviderCard, ProviderError, normalized_card_number
 from .db import Database
+from .fx import FxError, FxService, currency_places, to_krw_minor
 from .identity import require_user
-from .issuers import ISSUERS, PASSWORD_ISSUERS
+from .issuers import ISSUERS, MANUAL_ISSUER, MANUAL_ISSUER_NAME, PASSWORD_ISSUERS, issuer_display_name
 
 
 SCHEMA = """
@@ -85,6 +87,12 @@ CREATE TABLE IF NOT EXISTS transactions (
     snapshot_net INTEGER NOT NULL,
     snapshot_status TEXT NOT NULL,
     snapshot_estimated INTEGER NOT NULL DEFAULT 0,
+    original_currency TEXT,
+    original_amount_minor INTEGER,
+    fx_rate REAL,
+    fx_rate_date TEXT,
+    fx_source TEXT NOT NULL DEFAULT '',
+    entry_source TEXT NOT NULL DEFAULT 'sync',
     UNIQUE (card_id, fingerprint, occurrence),
     FOREIGN KEY (card_id, user_id) REFERENCES cards(id, user_id) ON DELETE CASCADE
 );
@@ -103,6 +111,9 @@ CREATE TABLE IF NOT EXISTS card_reversals (
     net_minor INTEGER NOT NULL,
     status TEXT NOT NULL,
     net_estimated INTEGER NOT NULL,
+    original_currency TEXT,
+    original_amount_minor INTEGER,
+    original_net_minor INTEGER,
     transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
     PRIMARY KEY (card_id, fingerprint, occurrence)
 );
@@ -147,6 +158,25 @@ def migrate_cards(db: Database) -> None:
         for column in ("last_discovered_at", "last_success_at", "last_daily_day", "sync_issue"):
             if column not in connection_columns:
                 connection.execute(f"ALTER TABLE card_connections ADD COLUMN {column} TEXT")
+        tx_columns = {row["name"] for row in connection.execute("PRAGMA table_info(transactions)")}
+        for column, ddl in (
+            ("original_currency", "TEXT"),
+            ("original_amount_minor", "INTEGER"),
+            ("fx_rate", "REAL"),
+            ("fx_rate_date", "TEXT"),
+            ("fx_source", "TEXT NOT NULL DEFAULT ''"),
+            ("entry_source", "TEXT NOT NULL DEFAULT 'sync'"),
+        ):
+            if column not in tx_columns:
+                connection.execute(f"ALTER TABLE transactions ADD COLUMN {column} {ddl}")
+        rev_columns = {row["name"] for row in connection.execute("PRAGMA table_info(card_reversals)")}
+        for column, ddl in (
+            ("original_currency", "TEXT"),
+            ("original_amount_minor", "INTEGER"),
+            ("original_net_minor", "INTEGER"),
+        ):
+            if column not in rev_columns:
+                connection.execute(f"ALTER TABLE card_reversals ADD COLUMN {column} {ddl}")
 
 
 _KST = ZoneInfo("Asia/Seoul")
@@ -204,9 +234,11 @@ def _approval_key(approval_no: str) -> str:
 
 
 def _approval_fingerprint(approval: Approval, *, with_number: bool = True) -> str:
+    base_currency = approval.original_currency or approval.currency
+    base_amount = approval.original_amount_minor if approval.original_amount_minor is not None else approval.amount_minor
     return _fingerprint(
         _approval_key(approval.approval_no) if with_number else "", approval.on.isoformat(), approval.at,
-        _normalized_name(approval.merchant), approval.currency, approval.amount_minor, approval.kind,
+        _normalized_name(approval.merchant), base_currency, base_amount, approval.kind,
     )
 
 
@@ -219,11 +251,13 @@ def _masked_number(value: str) -> str:
 
 
 class CardService:
-    def __init__(self, db: Database, provider: CardProvider, cipher: Fernet, *, clock=None):
+    def __init__(self, db: Database, provider: CardProvider, cipher: Fernet, *, clock=None,
+                 fx_service: FxService | None = None):
         self.db = db
         self.provider = provider
         self.cipher = cipher
         self.clock = clock or (lambda: datetime.now(UTC))
+        self.fx_service = fx_service
         self._lease_seconds = max(120, provider.timeout * 4 + 30)
 
     @property
@@ -289,10 +323,10 @@ class CardService:
                 """
                 SELECT id, issuer, label, masked_number, registered, available,
                        history_start, history_gap_before, synced_through, unregistered_at
-                FROM cards WHERE user_id = ? AND mode = ?
+                FROM cards WHERE user_id = ? AND mode = ? AND issuer != ?
                   AND (available = 1 OR registered = 1 OR unregistered_at IS NOT NULL) ORDER BY id
                 """,
-                (user_id, self.mode),
+                (user_id, self.mode, MANUAL_ISSUER),
             ).fetchall()
             links = connection.execute(
                 """SELECT l.issuer, l.linked_at, l.disconnect_pending, l.last_discovered_at, l.last_success_at, l.sync_issue,
@@ -494,9 +528,9 @@ class CardService:
                 self._check_token(connection, user_id, token)
                 changed = connection.execute(
                     """UPDATE cards SET registered = 0, unregistered_at = COALESCE(unregistered_at, ?)
-                       WHERE id = ? AND user_id = ? AND mode = ?
+                       WHERE id = ? AND user_id = ? AND mode = ? AND issuer != ?
                          AND (registered = 1 OR unregistered_at IS NOT NULL)""",
-                    (self.clock().astimezone(UTC).isoformat(), card_id, user_id, self.mode),
+                    (self.clock().astimezone(UTC).isoformat(), card_id, user_id, self.mode, MANUAL_ISSUER),
                 ).rowcount
                 if not changed:
                     raise InvalidCards("등록된 카드를 찾을 수 없어요.")
@@ -581,6 +615,8 @@ class CardService:
             except ProviderError as error:
                 self._mark_issuer_issue(user_id, token, card["issuer"], error)
                 raise
+            if self.fx_service is not None and approvals:
+                approvals = self.fx_service.convert_approvals(approvals)
             results.append((card["id"], card["issuer"], floor, gap, approvals))
         synced_count = 0
         with self.db.write() as connection:
@@ -646,8 +682,280 @@ class CardService:
         except SyncBusy:
             return False
 
+    def _ensure_manual_card(self, connection: sqlite3.Connection, user_id: int) -> sqlite3.Row:
+        row = connection.execute(
+            "SELECT id, label, issuer FROM cards WHERE user_id = ? AND mode = ? AND issuer = ? AND source_key = 'manual'",
+            (user_id, self.mode, MANUAL_ISSUER),
+        ).fetchone()
+        if row is not None:
+            return row
+        connection.execute(
+            """INSERT INTO cards(
+                   user_id, mode, issuer, label, masked_number, source_key, source_number,
+                   duplicate_index, registered, available
+               ) VALUES (?, ?, ?, ?, '', 'manual', ?, 1, 1, 0)""",
+            (user_id, self.mode, MANUAL_ISSUER, MANUAL_ISSUER_NAME, self.cipher.encrypt(b"manual")),
+        )
+        return connection.execute(
+            "SELECT id, label, issuer FROM cards WHERE user_id = ? AND mode = ? AND issuer = ? AND source_key = 'manual'",
+            (user_id, self.mode, MANUAL_ISSUER),
+        ).fetchone()
+
+    def create_manual_transaction(
+        self,
+        user_id: int,
+        *,
+        occurred_on: str,
+        merchant: str,
+        amount: int | float | str | Decimal,
+        currency: str = "KRW",
+        krw_amount: int | None = None,
+        occurred_at: str = "",
+        card_id: int | None = None,
+        kind: str = "purchase",
+        major_id: str | None = None,
+        minor_id: str | None = None,
+    ) -> dict:
+        try:
+            day = date.fromisoformat(occurred_on.strip())
+            if day.isoformat() != occurred_on.strip():
+                raise ValueError
+        except ValueError:
+            raise HTTPException(422, "결제일은 YYYY-MM-DD 형식이어야 해요.") from None
+
+        at_clean = occurred_at.strip()
+        if at_clean:
+            try:
+                if len(at_clean) == 5 and at_clean[2] == ":":
+                    at_clean += ":00"
+                at_clean = dt_time.fromisoformat(at_clean).isoformat(timespec="seconds")
+            except ValueError:
+                raise HTTPException(422, "결제 시각은 HH:MM 또는 HH:MM:SS 형식이어야 해요.") from None
+
+        merchant_clean = " ".join(merchant.split()).strip()
+        if not merchant_clean or len(merchant_clean) > 200:
+            raise HTTPException(422, "가맹점 이름을 1~200자로 입력해 주세요.")
+
+        cur_code = currency.strip().upper()
+        if not re.fullmatch(r"[A-Z]{3}", cur_code):
+            raise HTTPException(422, "통화 코드는 3자리 영문 ISO 코드여야 해요. (예: KRW, USD, JPY)")
+
+        if kind not in {"purchase", "installment", "cash_advance"}:
+            raise HTTPException(422, "거래 유형은 purchase, installment, cash_advance 중 하나여야 해요.")
+
+        if major_id is not None:
+            if major_id not in MAJOR_NAMES:
+                raise HTTPException(422, "알 수 없는 대분류예요.")
+            if minor_id is not None and _MINOR_PARENTS.get(minor_id) != major_id:
+                raise HTTPException(422, "선택한 대분류에 속하지 않는 소분류예요.")
+        elif minor_id is not None:
+            raise HTTPException(422, "소분류를 지정하려면 대분류를 먼저 지정해 주세요.")
+
+        places = currency_places(cur_code)
+        if isinstance(amount, bool):
+            raise HTTPException(422, "결제 금액은 0보다 큰 올바른 숫자여야 해요.")
+        raw_text = str(amount).strip()
+        if isinstance(amount, str):
+            if not re.fullmatch(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", raw_text):
+                raise HTTPException(422, "결제 금액 형식을 확인해 주세요. (예: 15000 또는 1,250.50)")
+            raw_text = raw_text.replace(",", "")
+        try:
+            raw_dec = Decimal(raw_text)
+            if not raw_dec.is_finite() or raw_dec <= 0:
+                raise ValueError
+            minor_dec = raw_dec.scaleb(places)
+            if minor_dec != minor_dec.to_integral_value() or minor_dec >= 2**62:
+                raise ValueError
+            raw_minor = int(minor_dec)
+        except (InvalidOperation, Overflow, ValueError):
+            raise HTTPException(422, "결제 금액은 0보다 큰 올바른 숫자여야 해요.") from None
+
+        if krw_amount is not None:
+            if not isinstance(krw_amount, int) or isinstance(krw_amount, bool) or krw_amount <= 0 or krw_amount >= 2**62:
+                raise HTTPException(422, "원화 금액(krw_amount)은 1원 이상의 정수여야 해요.")
+
+        original_currency: str | None = None
+        original_amount_minor: int | None = None
+        fx_rate: float | None = None
+        fx_rate_date: str | None = None
+        fx_source = ""
+        final_currency = "KRW"
+        final_amount_minor = raw_minor
+
+        if cur_code != "KRW":
+            original_currency = cur_code
+            original_amount_minor = raw_minor
+            if krw_amount is not None:
+                final_amount_minor = krw_amount
+                major_foreign = Decimal(raw_minor).scaleb(-places)
+                fx_rate = float((Decimal(krw_amount) / major_foreign).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP))
+                fx_rate_date = day.isoformat()
+                fx_source = "manual"
+            else:
+                fx_svc = self.fx_service or FxService(self.db)
+                try:
+                    quote = fx_svc.get_rate(cur_code, day)
+                    final_amount_minor = to_krw_minor(raw_minor, cur_code, quote.rate)
+                except FxError as err:
+                    raise HTTPException(502, f"{err} 원화 금액(krw_amount)을 함께 입력하거나 잠시 후 다시 시도해 주세요.") from None
+                if final_amount_minor <= 0 or final_amount_minor >= 2**62:
+                    raise HTTPException(422, "환산된 원화 금액이 허용 범위를 벗어났어요.")
+                fx_rate = float(quote.rate)
+                fx_rate_date = quote.rate_date
+                fx_source = quote.source
+        elif krw_amount is not None:
+            final_amount_minor = krw_amount
+
+        approval = Approval(
+            day, at_clean, merchant_clean, final_currency, final_amount_minor, final_amount_minor,
+            "approved", kind, "", False, False,
+            original_currency, original_amount_minor, fx_rate, fx_rate_date, fx_source,
+        )
+
+        with self.db.write() as connection:
+            if card_id is not None:
+                card_row = connection.execute(
+                    """SELECT id, label, issuer FROM cards
+                       WHERE id = ? AND user_id = ? AND mode = ? AND issuer != ?""",
+                    (card_id, user_id, self.mode, MANUAL_ISSUER),
+                ).fetchone()
+                if card_row is None:
+                    raise HTTPException(404, "지정한 카드를 찾을 수 없어요.")
+            else:
+                card_row = self._ensure_manual_card(connection, user_id)
+
+            tx_id = _insert_transaction(
+                connection, user_id, card_row["id"], approval, f"manual:{uuid4().hex}", 1,
+                approval_key="", entry_source="manual",
+            )
+            if major_id is not None:
+                now_ts = time.time()
+                connection.execute(
+                    """INSERT INTO transaction_categories(
+                           transaction_id, merchant_key, major_id, minor_id, source, reason, state,
+                           failure_count, retry_at, lease_token, lease_until, updated_at,
+                           classifier_version, needs_review, reason_code, reviewed_at
+                       ) VALUES (?, ?, ?, ?, 'manual', '직접 선택한 분류예요.', 'classified',
+                                 0, NULL, NULL, 0, ?, 2, 0, 'manual', ?)
+                       ON CONFLICT(transaction_id) DO UPDATE SET
+                           major_id = excluded.major_id, minor_id = excluded.minor_id,
+                           source = 'manual', reason = excluded.reason, state = 'classified',
+                           updated_at = excluded.updated_at, reviewed_at = excluded.reviewed_at,
+                           needs_review = 0, reason_code = 'manual'""",
+                    (tx_id, _normalized_name(merchant_clean), major_id, minor_id, now_ts, now_ts),
+                )
+
+        if major_id is not None:
+            cat_source, cat_state = "manual", "classified"
+        else:
+            try:
+                classify_rules_for_user(self.db, user_id, self.mode)
+            except Exception:
+                _LOGGER.warning("Rule classification after manual insert failed; background worker will retry.")
+            with self.db.read() as connection:
+                cat = connection.execute(
+                    "SELECT major_id, minor_id, source, state FROM transaction_categories WHERE transaction_id = ?",
+                    (tx_id,),
+                ).fetchone()
+            major_id = cat["major_id"] if cat else None
+            minor_id = cat["minor_id"] if cat else None
+            cat_source = cat["source"] if cat else "none"
+            cat_state = cat["state"] if cat else "pending"
+
+        tx = {
+            "id": tx_id,
+            "occurred_on": day.isoformat(),
+            "occurred_at": at_clean,
+            "merchant": merchant_clean,
+            "currency": final_currency,
+            "amount_minor": final_amount_minor,
+            "net_minor": final_amount_minor,
+            "status": "approved",
+            "kind": kind,
+            "net_estimated": False,
+            "card_id": card_row["id"],
+            "card_name": card_row["label"],
+            "issuer": card_row["issuer"],
+            "issuer_name": issuer_display_name(card_row["issuer"]),
+            "entry_source": "manual",
+            "major_id": major_id,
+            "minor_id": minor_id,
+            "category_source": cat_source,
+            "category_state": cat_state,
+        }
+        if original_currency:
+            tx.update({
+                "original_currency": original_currency,
+                "original_amount_minor": original_amount_minor,
+                "fx_rate": fx_rate,
+                "fx_rate_date": fx_rate_date,
+                "fx_source": fx_source,
+            })
+        return {"transaction": tx}
+
+    def delete_manual_transaction(self, user_id: int, transaction_id: int) -> dict:
+        with self.db.write() as connection:
+            row = connection.execute(
+                """SELECT t.id, t.entry_source
+                   FROM transactions t
+                   JOIN cards c ON c.id = t.card_id AND c.user_id = t.user_id
+                   WHERE t.id = ? AND t.user_id = ? AND c.mode = ?""",
+                (transaction_id, user_id, self.mode),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(404, "거래를 찾을 수 없어요.")
+            if row["entry_source"] != "manual":
+                raise HTTPException(400, "카드사에서 자동으로 가져온 거래는 삭제할 수 없어요. 직접 등록한 거래만 삭제할 수 있어요.")
+            connection.execute("DELETE FROM transactions WHERE id = ? AND user_id = ?", (transaction_id, user_id))
+        return {"ok": True, "transaction_id": transaction_id}
+
 
 def _update_snapshot(connection, row, approval: Approval) -> bool:
+    # Upgrade stored foreign row to KRW, or upgrade estimated FX rate to authoritative issuer KRW amount.
+    is_fx_upgrade = approval.currency == "KRW" and (
+        row["currency"] != "KRW"
+        or (approval.fx_source == "issuer" and row["fx_source"] != "issuer")
+    )
+    if is_fx_upgrade:
+        if row["snapshot_status"] == "canceled" or approval.status == "canceled":
+            new_status, new_net, new_est = "canceled", 0, False
+        elif row["snapshot_status"] == "partially_canceled" and approval.status == "approved":
+            # Preserve existing cancellation ratio under upgraded KRW gross amount
+            ratio = (row["snapshot_net"] / row["amount_minor"]) if row["amount_minor"] > 0 else 1.0
+            new_status = "partially_canceled"
+            new_net = max(0, min(approval.amount_minor, round(approval.amount_minor * ratio)))
+            new_est = bool(row["snapshot_estimated"])
+        else:
+            new_status = approval.status
+            new_net = approval.net_minor
+            new_est = bool(approval.net_estimated)
+        connection.execute(
+            """UPDATE transactions
+               SET currency = 'KRW', amount_minor = ?, net_minor = ?, snapshot_net = ?,
+                   snapshot_status = ?, snapshot_estimated = ?,
+                   original_currency = COALESCE(?, original_currency),
+                   original_amount_minor = COALESCE(?, original_amount_minor),
+                   fx_rate = ?, fx_rate_date = ?, fx_source = ?
+               WHERE id = ?""",
+            (
+                approval.amount_minor, new_net, new_net, new_status, new_est,
+                approval.original_currency, approval.original_amount_minor,
+                approval.fx_rate, approval.fx_rate_date, approval.fx_source,
+                row["id"],
+            ),
+        )
+        return True
+
+    # Never mix currency units (e.g. unconverted USD cents overwriting a stored KRW row during an FX outage).
+    if row["currency"] != approval.currency:
+        if approval.status == "canceled" and row["snapshot_status"] != "canceled":
+            connection.execute(
+                "UPDATE transactions SET snapshot_net = 0, snapshot_status = 'canceled', snapshot_estimated = 0 WHERE id = ?",
+                (row["id"],),
+            )
+            return True
+        return False
+
     if row["snapshot_status"] == "canceled" or (row["snapshot_status"] == "partially_canceled"
                                                 and approval.status == "approved"):
         return False
@@ -665,19 +973,22 @@ def _update_snapshot(connection, row, approval: Approval) -> bool:
 
 
 def _insert_transaction(connection, user_id: int, card_id: int, item: Approval, fingerprint: str,
-                        occurrence: int, *, approval_key: str | None = None) -> int:
+                        occurrence: int, *, approval_key: str | None = None, entry_source: str = "sync") -> int:
     inserted = connection.execute(
         """
         INSERT INTO transactions(
             user_id, card_id, occurred_on, occurred_at, merchant, currency, amount_minor,
             net_minor, status, kind, net_estimated, fingerprint, occurrence, approval_key,
-            snapshot_net, snapshot_status, snapshot_estimated
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            snapshot_net, snapshot_status, snapshot_estimated,
+            original_currency, original_amount_minor, fx_rate, fx_rate_date, fx_source, entry_source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (user_id, card_id, item.on.isoformat(), item.at, item.merchant, item.currency, item.amount_minor,
          item.net_minor, item.status, item.kind, item.net_estimated, fingerprint, occurrence,
          _approval_key(item.approval_no) if approval_key is None else approval_key,
-         item.net_minor, item.status, item.net_estimated),
+         item.net_minor, item.status, item.net_estimated,
+         item.original_currency, item.original_amount_minor, item.fx_rate, item.fx_rate_date, item.fx_source,
+         entry_source),
     )
     return inserted.lastrowid
 
@@ -729,7 +1040,9 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
         unmatched = list(existing)
         for item in incoming:
             match = next(
-                (row for row in unmatched if row["snapshot_status"] == item.status
+                (row for row in unmatched if row["currency"] == item.currency
+                 and not (item.fx_source == "issuer" and row["fx_source"] != "issuer")
+                 and row["snapshot_status"] == item.status
                  and row["snapshot_net"] == item.net_minor and row["snapshot_estimated"] == item.net_estimated), None,
             )
             if match is None:
@@ -754,18 +1067,33 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
     for fingerprint, incoming in reversals.items():
         for index, item in enumerate(sorted(incoming, key=lambda row: (row.status, row.net_minor, row.net_estimated)), 1):
             reversal_kinds[fingerprint, index] = item.kind
+            orig_net = None
+            if item.original_currency and item.original_amount_minor is not None:
+                if item.amount_minor > 0:
+                    orig_net = int(round(item.original_amount_minor * item.net_minor / item.amount_minor))
+                else:
+                    orig_net = -item.original_amount_minor
             connection.execute(
                 """
                 INSERT INTO card_reversals(
                     card_id, fingerprint, occurrence, approval_key, occurred_on, occurred_at, merchant,
-                    currency, amount_minor, net_minor, status, net_estimated
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    currency, amount_minor, net_minor, status, net_estimated,
+                    original_currency, original_amount_minor, original_net_minor
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(card_id, fingerprint, occurrence) DO UPDATE SET
-                    net_minor = excluded.net_minor, status = excluded.status, net_estimated = excluded.net_estimated
+                    currency = CASE WHEN excluded.currency = 'KRW' THEN 'KRW' ELSE card_reversals.currency END,
+                    amount_minor = CASE WHEN excluded.currency = 'KRW' THEN excluded.amount_minor ELSE card_reversals.amount_minor END,
+                    net_minor = CASE WHEN excluded.currency = 'KRW' OR card_reversals.currency = excluded.currency
+                                     THEN excluded.net_minor ELSE card_reversals.net_minor END,
+                    status = excluded.status, net_estimated = excluded.net_estimated,
+                    original_currency = COALESCE(excluded.original_currency, card_reversals.original_currency),
+                    original_amount_minor = COALESCE(excluded.original_amount_minor, card_reversals.original_amount_minor),
+                    original_net_minor = COALESCE(excluded.original_net_minor, card_reversals.original_net_minor)
                 WHERE excluded.net_estimated = 0 OR card_reversals.net_estimated = 1
                 """,
                 (card_id, fingerprint, index, _approval_key(item.approval_no), item.on.isoformat(), item.at,
-                 item.merchant, item.currency, item.amount_minor, item.net_minor, item.status, item.net_estimated),
+                 item.merchant, item.currency, item.amount_minor, item.net_minor, item.status, item.net_estimated,
+                 item.original_currency, item.original_amount_minor, orig_net),
             )
 
     pending_reversals = connection.execute(
@@ -807,6 +1135,7 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
                 date.fromisoformat(reversal["occurred_on"]), reversal["occurred_at"], reversal["merchant"],
                 reversal["currency"], reversal["amount_minor"], reversal["net_minor"], reversal["status"],
                 reversal_kinds.get(key, "purchase"), "", bool(reversal["net_estimated"]), True,
+                reversal["original_currency"], reversal["original_amount_minor"],
             )
             provisional_id = _insert_transaction(
                 connection, user_id, card_id, item, f"reversal:{key[0]}", key[1], approval_key=reversal["approval_key"],
@@ -819,10 +1148,26 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
 
     adjusted = connection.execute(
         """
-        WITH adjustments AS (
-            SELECT transaction_id, SUM(net_minor) AS net_delta, MAX(net_estimated) AS estimated,
+        WITH scaled_reversals AS (
+            SELECT r.transaction_id,
+                   CASE
+                       WHEN t.original_currency IS NOT NULL
+                            AND COALESCE(r.original_currency, r.currency) = t.original_currency
+                            AND t.original_amount_minor > 0
+                       THEN CAST(ROUND(
+                            t.amount_minor * COALESCE(r.original_net_minor, r.net_minor) * 1.0 / t.original_amount_minor
+                       ) AS INTEGER)
+                       ELSE r.net_minor
+                   END AS effective_net_minor,
+                   r.net_estimated,
+                   r.status
+            FROM card_reversals r
+            JOIN transactions t ON t.id = r.transaction_id
+            WHERE r.card_id = :card_id AND r.transaction_id IS NOT NULL
+        ), adjustments AS (
+            SELECT transaction_id, SUM(effective_net_minor) AS net_delta, MAX(net_estimated) AS estimated,
                    MAX(status = 'canceled') AS has_cancellation
-            FROM card_reversals WHERE card_id = :card_id AND transaction_id IS NOT NULL
+            FROM scaled_reversals
             GROUP BY transaction_id
         ), effective AS (
             SELECT t.id, r.transaction_id IS NOT NULL AS has_adjustments,
@@ -859,21 +1204,33 @@ def _reconcile(connection, user_id: int, card_id: int, approvals: list[Approval]
 def _match_reversal(connection, card_id: int, reversal, *, amount_based: bool) -> int | None:
     if not reversal["approval_key"]:
         return None
-    minimum = reversal["amount_minor"] if reversal["status"] == "canceled" else abs(reversal["net_minor"])
+    match_cur = reversal["original_currency"] or reversal["currency"]
+    orig_amt = reversal["original_amount_minor"]
+    target_amount = orig_amt if orig_amt is not None else reversal["amount_minor"]
+    if reversal["status"] == "canceled":
+        minimum = target_amount
+    elif orig_amt is not None and reversal["original_net_minor"] is not None:
+        minimum = abs(reversal["original_net_minor"])
+    elif orig_amt is not None and reversal["amount_minor"] > 0:
+        minimum = max(1, round(orig_amt * abs(reversal["net_minor"]) / reversal["amount_minor"]))
+    else:
+        minimum = abs(reversal["net_minor"])
     candidates = connection.execute(
         """
-        SELECT id, occurred_on, merchant, amount_minor,
+        SELECT id, occurred_on, merchant, COALESCE(original_amount_minor, amount_minor) AS match_amount,
           EXISTS (SELECT 1 FROM card_reversals r WHERE r.transaction_id = transactions.id AND r.status = 'canceled'
-                  AND (NOT ? OR -r.net_minor >= transactions.amount_minor)) AS already_reversed
+                  AND (NOT ? OR -COALESCE(r.original_net_minor, r.net_minor) >= COALESCE(transactions.original_amount_minor, transactions.amount_minor))) AS already_reversed
         FROM transactions
-        WHERE card_id = ? AND approval_key = ? AND occurred_on <= ? AND currency = ? AND amount_minor >= ?
+        WHERE card_id = ? AND approval_key = ? AND occurred_on <= ?
+          AND COALESCE(original_currency, currency) = ?
+          AND COALESCE(original_amount_minor, amount_minor) >= ?
           AND NOT EXISTS (SELECT 1 FROM provisional_reversals p WHERE p.provisional_id = transactions.id)
         ORDER BY id
         """,
-        (amount_based, card_id, reversal["approval_key"], reversal["occurred_on"], reversal["currency"], minimum),
+        (amount_based, card_id, reversal["approval_key"], reversal["occurred_on"], match_cur, minimum),
     ).fetchall()
     eligible = [row for row in candidates if not row["already_reversed"]]
-    exact_amount = [row for row in eligible if row["amount_minor"] == reversal["amount_minor"]]
+    exact_amount = [row for row in eligible if row["match_amount"] == target_amount]
     if reversal["status"] == "canceled" and not amount_based:
         eligible = exact_amount
     elif (amount_based or reversal["net_estimated"]) and exact_amount:
@@ -995,3 +1352,45 @@ def unregister_card(card_id: Annotated[int, Path(ge=1, le=2**63 - 1)], request: 
 
 def _provider_message(error: ProviderError) -> str:
     return f"{error} ({error.code})" if error.code else str(error)
+
+
+transactions_router = APIRouter(prefix="/api/transactions")
+
+
+class CreateManualTransactionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    occurred_on: str = Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
+    occurred_at: str = Field(default="", max_length=8)
+    merchant: str = Field(min_length=1, max_length=200)
+    amount: StrictInt | StrictFloat | str
+    currency: str = Field(default="KRW", min_length=3, max_length=3)
+    krw_amount: StrictInt | None = Field(default=None, ge=1, le=2**62 - 1)
+    card_id: StrictInt | None = Field(default=None, ge=1, le=2**63 - 1)
+    kind: Literal["purchase", "installment", "cash_advance"] = "purchase"
+    major_id: str | None = Field(default=None, max_length=40)
+    minor_id: str | None = Field(default=None, max_length=40)
+
+
+@transactions_router.post("", status_code=201)
+def create_transaction(body: CreateManualTransactionRequest, request: Request):
+    user = require_user(request)
+    return request.app.state.card_service.create_manual_transaction(
+        user["id"],
+        occurred_on=body.occurred_on,
+        occurred_at=body.occurred_at,
+        merchant=body.merchant,
+        amount=body.amount,
+        currency=body.currency,
+        krw_amount=body.krw_amount,
+        card_id=body.card_id,
+        kind=body.kind,
+        major_id=body.major_id,
+        minor_id=body.minor_id,
+    )
+
+
+@transactions_router.delete("/{transaction_id}")
+def delete_transaction(transaction_id: Annotated[int, Path(ge=1, le=2**63 - 1)], request: Request):
+    user = require_user(request)
+    return request.app.state.card_service.delete_manual_transaction(user["id"], transaction_id)

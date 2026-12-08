@@ -17,7 +17,7 @@
   <p>
     <img src="https://img.shields.io/badge/REST%20API-26-2374C9?style=flat-square" alt="REST API 26개" />
     <img src="https://img.shields.io/badge/MCP%20tools-23-2374C9?style=flat-square" alt="MCP 도구 23개" />
-    <img src="https://img.shields.io/badge/Backend%20tests-137-2374C9?style=flat-square" alt="백엔드 테스트 137개" />
+    <img src="https://img.shields.io/badge/Backend%20tests-168-2374C9?style=flat-square" alt="백엔드 테스트 168개" />
     <img src="https://img.shields.io/badge/Notion%20themes-10-2374C9?style=flat-square" alt="Notion 테마 10종" />
   </p>
   <p>
@@ -145,22 +145,22 @@
   <sub>원본 편집 파일: <a href="docs/diagrams/cardy-architecture.isoflow.json"><code>docs/diagrams/cardy-architecture.isoflow.json</code></a> (Isoflow / FossFLOW 호환)</sub>
 </p>
 
-### 멀티에이전트 오케스트레이션 & MCP 흐름
+### 에이전트 오케스트레이션 · Knowledge RAG · MCP 흐름
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/agent-flow-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/agent-flow-light.png" />
-    <img src="docs/assets/agent-flow-light.png" alt="Cardy 멀티에이전트 오케스트레이션 및 MCP 실행 흐름 (D2)" width="720" />
+    <img src="docs/assets/agent-flow-light.png" alt="Cardy 에이전트 오케스트레이션, Knowledge RAG 및 MCP 실행 흐름 (D2)" width="720" />
   </picture>
 </p>
 <p align="center">
   <sub>원본 소스: <a href="docs/diagrams/cardy-agent-flow.d2"><code>docs/diagrams/cardy-agent-flow.d2</code></a> (D2 ELK)</sub>
 </p>
 
-- **세션 격리**: 웹 로그인은 `HttpOnly` 세션 쿠키를 사용하며, `/api/chat` 백엔드 프록시는 대화 전용 단기 토큰(2시간 TTL)을 별도 발급합니다. 새 대화 초기화 또는 웹 로그아웃 시 즉시 폐기됩니다.
-- **멀티에이전트 계층 분리**: Be My Agent 추론 계층의 메인 오케스트레이터 **`cardy`**(Vision 영수증·외화 판독 통합) 아래에 텍스트 전문 서브에이전트 2종 **`categorizer`**(11대분류·32소분류 자동 분류)와 **`retriever`**(국내 7개 카드사 혜택·전월 실적 Knowledge RAG)를 분리하고, MCP 실행(`Streamable HTTP /mcp` · 23개 도구)은 **`cardy`** 가 일원화해 통제합니다. ([멀티에이전트 가이드](docs/be-myagent-multi-agent.md) · [7개 카드사 Knowledge 문서](docs/knowledge/korean-cards-benefits.md))
-- **응답 비밀정보 마스킹 & 출력 가드레일**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, `BMA_API_KEY` 원문이 포함되면 안전한 안내 문구로 즉시 치환하며, Be My Agent Builder의 `Tokens/Passwords` 출력 가드레일(가계부 구성원 이름·이메일 오탐 방지)과 함께 동작합니다. ([멀티에이전트 가이드](docs/be-myagent-multi-agent.md#step-2-메인-에이전트-cardy-캔버스-배선))
+- **세션 격리 및 테스트 계정 단일 DB 연동**: Cardy 웹 로그인은 `HttpOnly` 세션 쿠키를 사용합니다. 테스트 계정은 Be My Agent의 **Cardy MCP 서버**와 **메인 에이전트**에 직접 연결되어 운영 엔드포인트 대화와 Cardy 웹 화면이 단일 DB로 실시간 동기화되며, 일반 계정은 자체 SQLite DB와 CODEF 카드 연결로 완전 분리됩니다.
+- **플랫폼 내부 완결형 에이전트 구성**: Be My Agent 플랫폼 내부의 **`cardy` 메인 에이전트**(`claude-opus-5-5`, Vision 영수증·외화 판독 및 11/32 자동 분류)에 **에이전트 하네스**(최대 도구 호출 30회 · 최대 실행 시간 300초), 플랫폼 Git 빌드로 배포한 **Cardy MCP 서버**(`Streamable HTTP /mcp` · 23개 도구 · AI Safe Evaluator 100% 통과), **Knowledge RAG**(`korean-cards-benefits.md` · 도구 모드 · Top-K 5)를 외부 URL 없이 연결했습니다. ([Be My Agent 구성 가이드](docs/be-myagent-multi-agent.md) · [7개 카드사 Knowledge 문서](docs/knowledge/korean-cards-benefits.md))
+- **응답 비밀정보 마스킹 & 출력 가드레일**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, API 키 원문이 포함되면 안전한 안내 문구로 즉시 치환하며, Be My Agent Builder의 **`Tokens/Passwords` 출력 가드레일**(`PII` OFF로 그룹 가계부 구성원 이름·이메일 오탐 방지)과 함께 동작합니다. ([Be My Agent 구성 가이드](docs/be-myagent-multi-agent.md#step-1-cardy-메인-에이전트-캔버스-배선))
 
 ---
 
@@ -187,7 +187,7 @@
 | **그룹** | **7개** · `/api/groups`, `invite-code`, `join`, `leave`, `members` 등 | **7개** · `groups_list`, `groups_create`, `groups_detail`, `groups_create_invite_code`, `groups_join`, `groups_leave`, `groups_remove_member` |
 | **웹 채팅** | **3개** · `/api/chat/status`, `/api/chat`, `/api/chat/{conversation_id}` | — |
 
-REST API 26개 외에 상태 확인용 `GET /healthz`를 제공합니다. MCP 서버(`/mcp`)는 별도 API 키 없이 Streamable HTTP URL만으로 바로 연결할 수 있으며, 각 사용자 데이터는 `auth_login` / `auth_register`로 발급받은 `session_token`으로 보호됩니다. 플랫폼 배포와 플로우 구성은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md) 및 [멀티에이전트 가이드](docs/be-myagent-multi-agent.md)를 참고하세요.
+REST API 26개 외에 상태 확인용 `GET /healthz`를 제공합니다. MCP 서버(`/mcp`)는 별도 API 키 없이 Streamable HTTP URL만으로 바로 연결할 수 있으며, 각 사용자 데이터는 `auth_login` / `auth_register`로 발급받은 `session_token`으로 보호됩니다. 플랫폼 배포와 플로우 구성은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md) 및 [Be My Agent 구성 가이드](docs/be-myagent-multi-agent.md)를 참고하세요.
 
 ---
 
@@ -271,9 +271,11 @@ cardy/
 │   ├── fx.py                # 결제 당일 과거 환율 조회 및 SQLite 캐시 (원화 변환)
 │   ├── dashboard.py         # 개인·그룹 월별 지출 집계 및 거래 필터 조회
 │   ├── groups.py            # 그룹 생성, 초대 코드, 멤버 관리
-│   ├── demo.py              # 선택형 심사용 테스트 계정 샌드박스 (로그아웃 시 자동 초기화)
+│   ├── demo.py              # 선택형 테스트 계정 초기화 (로그아웃 시 모의 카드 데이터 복구)
+│   ├── demo_proxy.py        # 테스트 계정 전용 원격 Cardy MCP 서버 프록시 (단일 DB 동기화)
 │   ├── chat.py              # Be My Agent 인증 채팅 프록시 & 대화 세션 스토어
 │   ├── mcp.py               # Streamable HTTP /mcp 서버 (도구 23개)
+│   ├── mcp_safety.py        # MCP 도구 입출력 프롬프트 인젝션·역할 가장 방어 및 정제
 │   ├── db.py                # SQLite 연결 관리
 │   └── static/              # FastAPI가 서빙하는 UI 빌드 산출물 위치
 ├── frontend/                # React + TypeScript + Vite + shadcn/ui 웹 앱
@@ -284,10 +286,10 @@ cardy/
 ├── docs/
 │   ├── assets/                 # README 라이트·다크 목업, 아키텍처·흐름도 및 데모 영상
 │   ├── diagrams/               # Isoflow(.isoflow.json) · D2(.d2) 원본 다이어그램 소스
-│   ├── knowledge/              # retriever 서브에이전트용 국내 7개 카드사 혜택 Knowledge 문서
-│   ├── be-myagent-guide.md     # Be My Agent MCP 연동 및 단일 에이전트 가이드
-│   └── be-myagent-multi-agent.md # 멀티에이전트(cardy·categorizer·retriever) 가이드
-├── tests/                   # 백엔드 단위·통합 테스트 (137개)
+│   ├── knowledge/              # Knowledge RAG용 국내 7개 카드사 혜택·전월 실적 문서
+│   ├── be-myagent-guide.md     # Be My Agent MCP 연결 및 도구 23개 레퍼런스 가이드
+│   └── be-myagent-multi-agent.md # Be My Agent cardy 에이전트·하네스·Knowledge·가드레일 구성 가이드
+├── tests/                   # 백엔드 단위·통합 테스트 (168개)
 ├── Dockerfile               # Be My Agent 「MCP Server 배포」(Git 소스 빌드)용 컨테이너 이미지
 ├── .env.example
 └── LICENSE
@@ -336,8 +338,10 @@ npm --prefix frontend run publish:ui
 | | `SYNC_ENABLED`, `SYNC_HOUR_KST`, `SYNC_INTERVAL_SECONDS` | `true`, `4`, `60` | 일일 예약 거래 동기화 설정 (한국시간 기준) |
 | **AI 채팅** | `BMA_AGENT_URL`, `BMA_API_KEY` | *(빈 값)* | 웹 내장 `Cardy Agent` 채팅에서 호출할 배포된 Be My Agent URL과 API 키 |
 | | `BMA_TIMEOUT_SECONDS` | `60` | Be My Agent 응답 대기 제한 시간 (5~300초) |
-| **테스트 샌드박스** | `DEMO_ACCOUNT_EMAIL`, `DEMO_ACCOUNT_PASSWORD` | *(빈 값)* | 선택형 심사용 테스트 계정 (둘 다 설정 시 전용 모의 모드 및 로그아웃 자동 초기화 활성화) |
-| | `DEMO_ACCOUNT_NAME`, `DEMO_INVITE_CODE` | `심사위원`, `TEST-TEST` | 심사용 테스트 계정 표시 이름 및 참여 테스트용 고정 그룹 초대 코드 |
+| **테스트 계정** | `DEMO_ACCOUNT_EMAIL`, `DEMO_ACCOUNT_PASSWORD` | *(빈 값)* | 선택형 테스트 계정 (모의 카드 데이터 및 로그아웃 자동 초기화 활성화) |
+| | `DEMO_ACCOUNT_NAME`, `DEMO_INVITE_CODE` | `심사위원`, `TEST-TEST` | 테스트 계정 표시 이름 및 그룹 참여용 고정 초대 코드 |
+| | `DEMO_MCP_URL`, `DEMO_MCP_API_KEY` | *(빈 값)* | 테스트 계정의 Cardy 웹 요청을 플랫폼 배포 Cardy MCP 서버로 프록시할 주소와 API 키 |
+| | `DEMO_BMA_AGENT_URL`, `DEMO_BMA_API_KEY` | *(빈 값)* | 테스트 계정의 Cardy Agent 채팅에서 호출할 운영 엔드포인트와 API 키 |
 | **AI 자동 분류** | `LETSUR_BASE_URL` | `https://gw.letsur.ai/v1` | 선택형 AI 분류 게이트웨이 HTTPS 기본 URL |
 | | `LETSUR_API_KEY`, `LETSUR_MODEL` | *(빈 값)* | 선택형 AI 분류 API 키 및 모델 코드 |
 
@@ -348,7 +352,7 @@ npm --prefix frontend run publish:ui
 ## 테스트 및 빌드 검증
 
 ```bash
-# 백엔드 단위·통합 테스트 (137개)
+# 백엔드 단위·통합 테스트 (168개)
 .venv/bin/python -m unittest discover -s tests -v
 
 # 프런트엔드 타입체크 및 프로덕션 빌드

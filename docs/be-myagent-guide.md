@@ -34,7 +34,7 @@ CODEF_MODE=mock
 3. 환경 변수(`CODEF_MODE=mock`, `SYNC_ENABLED=false`, `DATABASE_PATH=/tmp/cardy/ledger.sqlite3`, 필요 시 데모 계정 변수)와 시크릿(`DEMO_ACCOUNT_PASSWORD`)을 등록한 뒤 **MCP Server 릴리즈 검수 → 배포(`운영 중`)**를 완료합니다.
 4. `운영 중` 상태가 된 MCP Server를 Builder 에이전트의 **MCP Tools** 노드에 연결하고 `auth_register`, `cards_list`, `dashboard_personal`, `transaction_create` 등 Cardy 도구 **23개**가 표시되는지 확인합니다.
 
-*(멀티에이전트 3종 구성, `Tokens/Passwords` 출력 가드레일, 데모 샌드박스 계정 상세 설정은 [멀티에이전트 구축 가이드](be-myagent-multi-agent.md)를 참고하세요.)*
+*(에이전트 하네스(30회/300초), `Knowledge` RAG 도구 연결, `Tokens/Passwords` 출력 가드레일, 테스트 계정 연동 상세 설정은 [Be My Agent 구성 가이드](be-myagent-multi-agent.md)를 참고하세요.)*
 
 ## 3. Builder 플로우 구성
 

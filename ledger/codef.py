@@ -507,7 +507,7 @@ class DemoMockProvider(MockProvider):
              password: str, *, existing: bool) -> str:
         if username.strip() != "test" or password != "test":
             raise ProviderError(
-                "카드사 아이디 또는 비밀번호가 올바르지 않습니다. 심사용 테스트 계정은 아이디 test / 비밀번호 test로 모의 연결할 수 있어요.",
+                "카드사 아이디 또는 비밀번호가 일치하지 않습니다. 모의 테스트 계정은 아이디 test, 비밀번호 test로 연결됩니다.",
                 code="CF-03002",
             )
         return super().link(connected_id, issuer, username, password, existing=existing)

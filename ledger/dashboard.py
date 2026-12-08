@@ -28,11 +28,11 @@ class DashboardQuery(BaseModel):
     major_id: str | None = Field(default=None, max_length=32)
     minor_id: str | None = Field(
         default=None, max_length=32,
-        description="소분류 ID. 대분류만 있고 소분류가 없는 거래는 unspecified로 조회합니다.",
+        description="소분류 ID. unspecified는 대분류가 있고 소분류가 없는 거래에 해당합니다.",
     )
     card_id: int | None = Field(
         default=None, ge=1, le=2**63 - 1,
-        description="가계부 응답의 cards에 표시된 카드 ID. 생략하면 모든 카드의 거래를 조회합니다.",
+        description="가계부 응답의 cards에 포함된 카드 ID. 생략 시 조회 범위는 전체 카드입니다.",
     )
     date_filter: date | None = Field(default=None, validation_alias=AliasChoices("date", "day"))
     limit: int = Field(default=100, ge=1, le=200)
@@ -52,7 +52,7 @@ class DashboardQuery(BaseModel):
 class GroupDashboardQuery(DashboardQuery):
     member_id: int | None = Field(
         default=None, ge=1, le=2**63 - 1,
-        description="가계부 응답의 members에 표시된 구성원 ID. 생략하면 모든 구성원의 거래를 조회합니다.",
+        description="가계부 응답의 members에 포함된 구성원 ID. 생략 시 조회 범위는 전체 구성원입니다.",
     )
 
 

@@ -1,90 +1,80 @@
 import base64
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from functools import partial
 import json
 from pathlib import Path
 import re
+import struct
 import tempfile
-import threading
 import unittest
+from unittest.mock import patch
+import zlib
 
 from fastapi.testclient import TestClient
+import httpx
 
 from ledger.config import Settings
 from ledger.identity import SESSION_COOKIE, get_user_by_token
 from ledger.main import create_app
 
 
-class _MockBmaServer:
+def _make_png(side: int = 640) -> bytes:
+    def chunk(kind: bytes, content: bytes) -> bytes:
+        data = kind + content
+        return struct.pack(">I", len(content)) + data + struct.pack(">I", zlib.crc32(data))
+
+    header = struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)
+    # Each RGB row begins with filter type 0. Store the pixels without compression.
+    pixels = zlib.compress(bytes(side * (1 + 3 * side)), level=0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
+class _MockBma:
+    url = "https://bma.example.test/agent/v1/run"
+
     def __init__(self) -> None:
         self.requests: list[dict] = []
         self.mode = "ok"
         self.expired_once = False
         self.session_counter = 0
-        outer = self
 
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, format, *args):
-                pass
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.requests.append({
+            "path": request.url.path,
+            "api_key": request.headers.get("x-api-key"),
+            "body": body,
+        })
+        if self.mode == "expire_once" and body.get("session_id") and not self.expired_once:
+            self.expired_once = True
+            return httpx.Response(409, json={"detail": "세션이 끝났습니다"})
 
-            def do_POST(self):
-                length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(length).decode("utf-8")
-                body = json.loads(raw)
-                outer.requests.append({
-                    "path": self.path,
-                    "api_key": self.headers.get("x-api-key"),
-                    "body": body,
-                })
-                if outer.mode == "expire_once" and body.get("session_id") and not outer.expired_once:
-                    outer.expired_once = True
-                    self.send_response(409)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    self.wfile.write(json.dumps({"detail": "세션이 끝났습니다"}).encode())
-                    return
+        sid = body.get("session_id")
+        if not sid:
+            self.session_counter += 1
+            sid = f"bma-sess-{self.session_counter}"
 
-                sid = body.get("session_id")
-                if not sid:
-                    outer.session_counter += 1
-                    sid = f"bma-sess-{outer.session_counter}"
+        if self.mode == "leak_token":
+            match = re.search(r"session_token:\s*(\S+)", body.get("input_value", ""))
+            leaked = match.group(1) if match else "none"
+            text = f"여기 토큰입니다: {leaked}"
+        else:
+            text = f"응답({sid}): 확인했어요."
 
-                if outer.mode == "leak_token":
-                    match = re.search(r"session_token:\s*(\S+)", body.get("input_value", ""))
-                    leaked = match.group(1) if match else "none"
-                    text = f"여기 토큰입니다: {leaked}"
-                else:
-                    text = f"응답({sid}): 확인했어요."
-
-                payload = {
-                    "session_id": sid,
-                    "outputs": [{"outputs": [{"results": {"message": {"text": text}}}]}],
-                }
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self._server.server_address[1]}/agent/v1/run"
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-        self._thread.start()
-
-    def close(self) -> None:
-        self._server.shutdown()
-        self._server.server_close()
+        return httpx.Response(200, json={
+            "session_id": sid,
+            "outputs": [{"outputs": [{"results": {"message": {"text": text}}}]}],
+        })
 
 
 class ChatProxyTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmpdir = tempfile.TemporaryDirectory()
-        self.db_path = Path(self.tmpdir.name) / "cardy.sqlite3"
-        self.mock = _MockBmaServer()
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.db_path = Path(directory) / "cardy.sqlite3"
+        self.mock = _MockBma()
+        transport = httpx.MockTransport(self.mock.handle_request)
+        self.enterContext(patch("ledger.chat.httpx.AsyncClient", partial(httpx.AsyncClient, transport=transport)))
 
-    def tearDown(self) -> None:
-        self.mock.close()
-        self.tmpdir.cleanup()
-
-    def _client(self, *, configured: bool = True):
+    def _client(self, *, configured: bool = True, root_path: str = ""):
         settings = Settings(
             db_path=self.db_path,
             sync_enabled=False,
@@ -93,7 +83,7 @@ class ChatProxyTests(unittest.TestCase):
             bma_timeout_seconds=10,
         )
         app = create_app(settings)
-        return app, TestClient(app)
+        return app, TestClient(app, base_url=f"http://testserver{root_path}", root_path=root_path)
 
     def _register(self, client: TestClient, email: str, name: str = "김지수") -> None:
         res = client.post("/api/auth/register", json={"email": email, "password": "Password123!", "name": name})
@@ -219,6 +209,62 @@ class ChatProxyTests(unittest.TestCase):
             self.assertEqual(sent_body["files"][0]["data_base64"], png_b64)
             self.assertIn("첨부 이미지: 1장", sent_body["input_value"])
             self.assertIn("첨부한 이미지를 확인해 주세요.", sent_body["input_value"])
+
+    def test_mounted_chat_forwards_large_png_to_bma_intact(self) -> None:
+        png = _make_png()
+        self.assertGreater(len(png), 1024 * 1024)
+        attachment = {
+            "filename": "receipt.png",
+            "mime_type": "image/png",
+            "data_base64": base64.b64encode(png).decode("ascii"),
+        }
+        _, client = self._client(root_path="/cardy")
+        with client:
+            self._register(client, "large-photo@example.com")
+            response = client.post("/api/chat", json={"images": [attachment]})
+            self.assertEqual(response.status_code, 200, response.text)
+            files = self.mock.requests[0]["body"]["files"]
+            self.assertTrue(files == [attachment], "Be My Agent received a different attachment")
+
+    def test_mounted_chat_enforces_22_mib_request_body_limit(self) -> None:
+        _, client = self._client(root_path="/cardy")
+        png_b64 = base64.b64encode(_make_png(side=1320)).decode("ascii")
+        attachments = [
+            {"filename": f"receipt-{index}.png", "mime_type": "image/png", "data_base64": png_b64}
+            for index in range(1, 4)
+        ]
+        content = json.dumps({"images": attachments}).encode("ascii")
+        self.assertGreater(len(content), 2 * 1024 * 1024)
+        self.assertLess(len(content), 22 * 1024 * 1024)
+        # JSON trailing whitespace lets the request reach the exact byte limit.
+        content = content.ljust(22 * 1024 * 1024)
+        headers = {"Content-Type": "application/json"}
+        with client:
+            self._register(client, "large-chat@example.com")
+            response = client.post("/api/chat", content=content, headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            response = client.post("/api/chat", content=content + b" ", headers=headers)
+            self.assertEqual(response.status_code, 413, response.text)
+            self.assertEqual(len(self.mock.requests), 1)
+            files = self.mock.requests[0]["body"]["files"]
+            self.assertTrue(files == attachments, "Be My Agent received different attachments")
+
+    def test_mounted_other_api_routes_enforce_2_mib_request_body_limit(self) -> None:
+        _, client = self._client(root_path="/cardy")
+        content = b'{"email":"large-signup@example.com","password":"Password123!"}'.ljust(2 * 1024 * 1024)
+        headers = {"Content-Type": "application/json"}
+        with client:
+            response = client.post("/api/auth/register", content=content + b" ", headers=headers)
+            self.assertEqual(response.status_code, 413, response.text)
+            response = client.post("/api/auth/register", content=content, headers=headers)
+            self.assertEqual(response.status_code, 201, response.text)
+            response = client.request(
+                "DELETE",
+                "/api/chat/unused-conversation",
+                content=b"{}".ljust(len(content) + 1),
+                headers=headers,
+            )
+            self.assertEqual(response.status_code, 413, response.text)
 
     def test_chat_rejects_spoofed_oversized_and_empty_image_requests(self) -> None:
         _, client = self._client(configured=True)

@@ -194,7 +194,10 @@ async function request<T>(path: string, method = "GET", body?: object): Promise<
       window.location.replace("#/login")
     }
     const error = await response.json().catch(() => null)
-    throw new ApiError(response.status, typeof error?.detail === "string" ? error.detail : "요청을 처리하지 못했어요.")
+    const fallback = response.status === 413
+      ? "요청 용량이 너무 커요. 첨부 파일의 크기나 개수를 줄여 다시 시도해 주세요."
+      : "요청을 처리하지 못했어요."
+    throw new ApiError(response.status, typeof error?.detail === "string" ? error.detail : fallback)
   }
   return response.json() as Promise<T>
 }

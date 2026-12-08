@@ -17,7 +17,7 @@
   <p>
     <img src="https://img.shields.io/badge/REST%20API-26-2374C9?style=flat-square" alt="REST API 26개" />
     <img src="https://img.shields.io/badge/MCP%20tools-23-2374C9?style=flat-square" alt="MCP 도구 23개" />
-    <img src="https://img.shields.io/badge/Backend%20tests-189-2374C9?style=flat-square" alt="백엔드 테스트 189개" />
+    <img src="https://img.shields.io/badge/Backend%20tests-194-2374C9?style=flat-square" alt="백엔드 테스트 194개" />
     <img src="https://img.shields.io/badge/Notion%20themes-10-2374C9?style=flat-square" alt="Notion 테마 10종" />
   </p>
   <p>
@@ -291,7 +291,7 @@ cardy/
 │   ├── knowledge/              # Knowledge RAG용 국내 7개 카드사 혜택·전월 실적 문서
 │   ├── be-myagent-guide.md     # Be My Agent MCP 연결 및 도구 23개 레퍼런스 가이드
 │   └── be-myagent-multi-agent.md # Be My Agent cardy 에이전트·하네스·Knowledge·가드레일 구성 가이드
-├── tests/                   # 백엔드 단위·통합 테스트 (189개)
+├── tests/                   # 백엔드 단위·통합 테스트 (194개)
 ├── Dockerfile               # Be My Agent 「MCP Server 배포」(Git 소스 빌드)용 컨테이너 이미지
 ├── .env.example
 └── LICENSE
@@ -345,7 +345,7 @@ npm --prefix frontend run publish:ui
 | | `DEMO_MCP_URL`, `DEMO_MCP_API_KEY` | *(빈 값)* | 테스트 계정의 Cardy 웹 요청을 플랫폼 배포 Cardy MCP 서버로 프록시할 주소와 API 키 |
 | | `DEMO_BMA_AGENT_URL`, `DEMO_BMA_API_KEY` | *(빈 값)* | 테스트 계정의 Cardy Agent 채팅에서 호출할 운영 엔드포인트와 API 키 |
 | **AI 자동 분류 · 일반 계정 채팅** | `LETSUR_BASE_URL` | `https://gw.letsur.ai/v1` | OpenAI 호환 AI 게이트웨이 HTTPS 기본 URL |
-| | `LETSUR_API_KEY`, `LETSUR_MODEL` | *(빈 값)* | AI 자동 분류(`categorizer`) API 키 및 모델 코드 (예: `claude-haiku-5-5`) |
+| | `LETSUR_API_KEY`, `LETSUR_MODEL` | *(빈 값)* | AI 자동 분류(`categorizer`) API 키 및 모델 코드 (예: `claude-sonnet-5-5`) |
 | | `LETSUR_CHAT_MODEL`, `LETSUR_GUARDRAIL_MODEL` | *(빈 값)* | 일반 계정 Cardy Agent 채팅 모델(예: `claude-opus-5-5`) 및 출력 가드레일 모델(예: `claude-sonnet-5-5`) |
 | | `LETSUR_CHAT_TIMEOUT_SECONDS`, `LETSUR_CHAT_MAX_TOOL_CALLS` | `120`, `30` | 일반 계정 채팅 턴 제한 시간(10~300초) 및 최대 도구 호출 횟수(1~50회) |
 
@@ -356,7 +356,7 @@ npm --prefix frontend run publish:ui
 ## 테스트 및 빌드 검증
 
 ```bash
-# 백엔드 단위·통합 테스트 (189개)
+# 백엔드 단위·통합 테스트 (194개)
 .venv/bin/python -m unittest discover -s tests -v
 
 # 프런트엔드 타입체크 및 프로덕션 빌드

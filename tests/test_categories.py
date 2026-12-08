@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import UTC, datetime
 from functools import partial
 import json
 from pathlib import Path
@@ -8,11 +9,13 @@ import unittest
 from unittest.mock import patch
 
 import httpx
+from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from ledger import cards, categories, identity
 from ledger.assistant_gateway import GatewayError, LetsurGateway
+from ledger.codef import MockProvider, ProviderError
 from ledger.config import Settings
 from ledger.db import Database
 from ledger.main import create_app
@@ -77,6 +80,23 @@ class CategoryTest(unittest.TestCase):
                 (transaction_id,),
             ).fetchone()
         return tuple(row)
+
+    def exhausted_category(self, merchant="모호한 이름", user_id=1, *, card_id=None):
+        transaction_id = self.transaction(merchant, user_id, card_id=card_id)
+        with self.db.write() as conn:
+            conn.execute(
+                """INSERT INTO transaction_categories (
+                       transaction_id, merchant_key, state, failure_count, reason_code, reason, classifier_version
+                   ) VALUES (?, ?, 'failed', 3, 'model_request_failed', 'AI 분류 요청에 실패했어요.', ?)""",
+                (transaction_id, merchant, categories.CLASSIFIER_VERSION),
+            )
+        return transaction_id
+
+    def category_row(self, transaction_id):
+        with self.db.read() as conn:
+            return dict(conn.execute(
+                "SELECT * FROM transaction_categories WHERE transaction_id = ?", (transaction_id,),
+            ).fetchone())
 
     def test_synchronous_rules_are_scoped_to_the_user_and_mode_and_preserve_manual_clears(self):
         known = self.transaction("㈜스타벅스코리아 강남역점")
@@ -491,6 +511,142 @@ class CategoryTest(unittest.TestCase):
             conn.execute("UPDATE transaction_categories SET retry_at = ? WHERE transaction_id = ?", (0, tx))
         self.assertTrue(categories.process_category_job(self.db, model))
         self.assertEqual(self.classification(tx), ("food", "cafe", "classified", "model"))
+
+    def test_requeue_failed_for_user_restores_exhausted_model_job(self):
+        tx = self.transaction("모호한 이름")
+        unavailable = Model(*(GatewayError("test outage") for _ in range(3)))
+        for _ in range(2):
+            self.assertTrue(categories.process_category_job(self.db, unavailable))
+            with self.db.write() as conn:
+                conn.execute("UPDATE transaction_categories SET retry_at = 0 WHERE transaction_id = ?", (tx,))
+        self.assertTrue(categories.process_category_job(self.db, unavailable))
+        failed = self.category_row(tx)
+        self.assertEqual((failed["state"], failed["failure_count"], failed["retry_at"], failed["reason_code"]),
+                         ("failed", 3, None, "model_request_failed"))
+        recovered = Model(answer("food", "cafe"))
+        self.assertFalse(categories.process_category_job(self.db, recovered))
+
+        before = time.time()
+        self.assertEqual(categories.requeue_failed_for_user(self.db, 1, "mock"), 1)
+        pending = self.category_row(tx)
+        self.assertEqual(pending, {**failed, "state": "pending", "failure_count": 0, "retry_at": None,
+                                   "reason_code": "", "reason": "", "updated_at": pending["updated_at"]})
+        self.assertLessEqual(before, pending["updated_at"])
+        self.assertLessEqual(pending["updated_at"], time.time())
+        self.assertEqual(categories.requeue_failed_for_user(self.db, 1, "mock"), 0)
+        self.assertTrue(categories.process_category_job(self.db, recovered))
+        self.assertEqual(self.classification(tx), ("food", "cafe", "classified", "model"))
+
+    def test_requeue_failed_for_user_respects_scope_and_protected_categories(self):
+        with self.db.write() as conn:
+            conn.executemany(
+                """INSERT INTO cards (
+                       id, user_id, mode, issuer, label, masked_number, source_key, source_number,
+                       duplicate_index, registered, unregistered_at
+                   ) VALUES (?, 1, ?, ?, '카드', '3333', ?, x'00', 0, ?, ?)""",
+                [(3, "demo", "0301", "3", 1, None),
+                 (4, "mock", "0303", "4", 1, None),
+                 (5, "mock", "0301", "5", 0, None),
+                 (6, "mock", "0301", "6", 0, "2026-12-01")],
+            )
+        registered = self.exhausted_category()
+        historical = self.exhausted_category(card_id=6)
+        protected = {
+            "other user": self.exhausted_category(user_id=2),
+            "other mode": self.exhausted_category(card_id=3),
+            "other issuer": self.exhausted_category(card_id=4),
+            "never registered": self.exhausted_category(card_id=5),
+            "manual": self.exhausted_category(),
+            "classified": self.exhausted_category(),
+            "unidentifiable": self.exhausted_category(),
+            "reviewed": self.exhausted_category(),
+            "leased": self.exhausted_category(),
+        }
+        with self.db.write() as conn:
+            conn.execute("UPDATE transaction_categories SET source = 'manual' WHERE transaction_id = ?",
+                         (protected["manual"],))
+            conn.execute("UPDATE transaction_categories SET major_id = 'food', state = 'classified' "
+                         "WHERE transaction_id = ?", (protected["classified"],))
+            conn.execute("UPDATE transaction_categories SET state = 'unidentifiable' WHERE transaction_id = ?",
+                         (protected["unidentifiable"],))
+            conn.execute("UPDATE transaction_categories SET reviewed_at = 1 WHERE transaction_id = ?",
+                         (protected["reviewed"],))
+            conn.execute("UPDATE transaction_categories SET lease_token = 'active', lease_until = ? "
+                         "WHERE transaction_id = ?", (time.time() + 180, protected["leased"]))
+            conn.execute("UPDATE transaction_categories SET retry_at = ? WHERE transaction_id = ?",
+                         (time.time() + 60, historical))
+        unchanged = {tx: self.category_row(tx) for tx in protected.values()}
+
+        self.assertEqual(categories.requeue_failed_for_user(self.db, 1, "mock", issuer="0301"), 2)
+        for tx in (registered, historical):
+            row = self.category_row(tx)
+            self.assertEqual((row["state"], row["failure_count"], row["retry_at"]), ("pending", 0, None))
+        for label, tx in protected.items():
+            with self.subTest(category=label):
+                self.assertEqual(self.category_row(tx), unchanged[tx])
+
+    def test_card_service_refresh_requeues_failed_jobs_after_successful_issuer_sync(self):
+        provider = MockProvider()
+        now = datetime(2026, 12, 8, tzinfo=UTC)
+        service = cards.CardService(self.db, provider, Fernet(Fernet.generate_key()), clock=lambda: now)
+        linked_card = service.connect(1, "0304", "card-user", "card-password")["cards"][0]["id"]
+        with patch.object(provider, "approvals", return_value=[]):
+            service.register(1, [linked_card])
+        tx = self.exhausted_category(card_id=linked_card)
+        other_issuer = self.exhausted_category()
+        leased = self.exhausted_category("스타벅스", card_id=linked_card)
+        with self.db.write() as conn:
+            conn.execute("UPDATE cards SET registered = 0, unregistered_at = '2026-12-01' WHERE id = 1")
+            conn.execute("UPDATE transaction_categories SET lease_token = 'active', lease_until = ? "
+                         "WHERE transaction_id = ?", (time.time() + 180, leased))
+        failed = self.category_row(tx)
+        leased_before = self.category_row(leased)
+        with patch.object(provider, "approvals", side_effect=ProviderError("test outage")):
+            with self.assertRaisesRegex(ProviderError, "test outage"):
+                service.refresh(1, issuer="0304")
+        self.assertEqual(self.category_row(tx), failed)
+
+        with patch.object(provider, "approvals", return_value=[]):
+            response = service.refresh(1, issuer="0304")
+        self.assertEqual(response, {"refreshed_at": now.isoformat(), "synced_count": 0,
+                                    "results": [{"issuer": "0304", "ok": True, "synced_count": 0}]})
+        self.assertEqual(self.classification(tx), (None, None, "pending", "none"))
+        self.assertEqual(self.classification(other_issuer), (None, None, "failed", "none"))
+        self.assertEqual(self.category_row(leased), leased_before)
+        self.assertTrue(categories.process_category_job(self.db, Model(answer("food", "cafe"))))
+        self.assertEqual(self.classification(tx), ("food", "cafe", "classified", "model"))
+
+    def test_refresh_endpoint_recovers_historical_categories_without_any_cards_to_sync(self):
+        tx = self.exhausted_category()
+        known = self.exhausted_category("스타벅스")
+        other_user = self.exhausted_category(user_id=2)
+        token = "a" * 43
+        with self.db.write() as conn:
+            conn.execute("UPDATE cards SET registered = 0, unregistered_at = '2026-12-01' WHERE id = 1")
+            conn.execute("INSERT INTO sessions VALUES (?, 1, ?)",
+                         (identity._token_hash(token), int(time.time()) + 60))
+        app = create_app(Settings(db_path=self.db.path, sync_enabled=False))
+        now = datetime(2026, 12, 8, tzinfo=UTC)
+        with patch.object(categories, "category_worker"), TestClient(app) as client:
+            app.state.card_service.clock = lambda: now
+            client.cookies.set(identity.SESSION_COOKIE, token)
+            response = client.post("/api/cards/refresh")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"refreshed_at": now.isoformat(), "results": [], "synced_count": 0})
+        self.assertEqual(self.classification(tx), (None, None, "pending", "none"))
+        self.assertEqual(self.classification(known), ("food", "cafe", "classified", "merchant"))
+        self.assertEqual(self.classification(other_user), (None, None, "failed", "none"))
+        self.assertTrue(categories.process_category_job(self.db, Model(answer("food", "cafe"))))
+        self.assertEqual(self.classification(tx), ("food", "cafe", "classified", "model"))
+
+    def test_refresh_preserves_requeued_jobs_when_rule_classification_fails(self):
+        tx = self.exhausted_category()
+        service = cards.CardService(self.db, MockProvider(), Fernet(Fernet.generate_key()))
+
+        with patch.object(cards, "classify_rules_for_user", side_effect=RuntimeError("rule failure")):
+            response = service.refresh(1)
+        self.assertEqual(response["results"], [])
+        self.assertEqual(self.classification(tx), (None, None, "pending", "none"))
 
 
 class GatewayTest(unittest.TestCase):

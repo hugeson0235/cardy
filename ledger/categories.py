@@ -255,8 +255,8 @@ def classify_rules_for_user(db: Database, user_id: int, mode: str, *,
                LEFT JOIN transaction_categories q ON q.transaction_id = t.id
                WHERE t.user_id = ? AND c.mode = ? AND (c.registered = 1 OR c.unregistered_at IS NOT NULL)
                  AND (q.transaction_id IS NULL OR (q.major_id IS NULL AND q.source != 'manual'
-                      AND q.reviewed_at = 0 AND q.state != 'unidentifiable'))""",
-            (user_id, mode),
+                      AND q.reviewed_at = 0 AND q.state != 'unidentifiable' AND q.lease_until <= ?))""",
+            (user_id, mode, time.time()),
         ).fetchall()
         for row in rows:
             evidence = assess_merchant(row["merchant"], row["kind"], mode)
@@ -264,6 +264,25 @@ def classify_rules_for_user(db: Database, user_id: int, mode: str, *,
                 _save_category(connection, row["id"], row["merchant"], _local_result(evidence))
                 classified += evidence.major_id is not None
     return classified
+
+
+def requeue_failed_for_user(db: Database, user_id: int, mode: str, *, issuer: str | None = None) -> int:
+    """Allow failed categorizations in the user's card history to be tried again."""
+    with db.write() as connection:
+        now = time.time()
+        return connection.execute(
+            """UPDATE transaction_categories
+               SET state = 'pending', failure_count = 0, retry_at = NULL,
+                   reason_code = '', reason = '', updated_at = ?
+               WHERE state = 'failed' AND major_id IS NULL AND source != 'manual'
+                 AND reviewed_at = 0 AND lease_until <= ?
+                 AND transaction_id IN (
+                     SELECT t.id FROM transactions t JOIN cards c ON c.id = t.card_id
+                     WHERE t.user_id = ? AND c.mode = ? AND (c.registered = 1 OR c.unregistered_at IS NOT NULL)
+                       AND (? IS NULL OR c.issuer = ?)
+                 )""",
+            (now, now, user_id, mode, issuer, issuer),
+        ).rowcount
 
 
 def _claim(db: Database, mode: str, model_available: bool):

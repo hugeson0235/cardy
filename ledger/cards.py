@@ -21,7 +21,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictFloat, StrictInt
 
-from .categories import MAJOR_NAMES, _MINOR_PARENTS, classify_rules_for_user, set_manual_category
+from .categories import MAJOR_NAMES, _MINOR_PARENTS, classify_rules_for_user, requeue_failed_for_user, set_manual_category
 from .codef import Approval, CardProvider, ProviderCard, ProviderError, normalized_card_number
 from .db import Database
 from .fx import FxError, FxService, currency_places, to_krw_minor
@@ -570,6 +570,12 @@ class CardService:
             counts, issues = self._refresh_issuers(user_id, token, rows, now=self.clock())
             if issues and not counts:
                 raise next(iter(issues.values()))
+            mode = self.mode_for_user(user_id)
+            requeue_failed_for_user(self.db, user_id, mode, issuer=issuer)
+            try:
+                classify_rules_for_user(self.db, user_id, mode)
+            except Exception:
+                _LOGGER.warning("Rule classification after refresh failed; background worker will retry.")
             return {
                 "refreshed_at": self.clock().astimezone(UTC).isoformat(),
                 "results": [

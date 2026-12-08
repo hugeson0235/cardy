@@ -52,24 +52,23 @@ entry: "Client & Session Entry" {
 # Cardy delegates reasoning within Be My Agent. Retriever reads the benefits document.
 reasoning: "Multi-Agent Reasoning Layer\nKakao Enterprise · Be My Agent" {
   class: section
-  cardy: "cardy\nMain Orchestrator" {
+  cardy: "cardy\nMain Orchestrator\nVision 영수증·외화 판독" {
     icon: ../assets/logo.svg
     icon.near: center-left
     label.near: center-right
-    width: 249
-    height: 68
+    width: 290
+    height: 84
     style.bold: true
   }
 
-  subagents: "Sub-Agents · AI Reasoning & Delegation" {
+  subagents: "Sub-Agents · Text Reasoning & Delegation" {
     class: section
-    grid-rows: 2
-    grid-columns: 2
-    grid-gap: 25
+    grid-rows: 1
+    grid-columns: 3
+    grid-gap: 24
 
-    scanner: "scanner\nVision OCR · 영수증·외화\nJSON 추출"
-    retriever: "retriever\nKnowledge RAG · 7개 카드사\n혜택·실적"
-    categorizer: "categorizer\n11대분류·32소분류 자동 분류"
+    categorizer: "categorizer\n11대분류·32소분류\n자동 분류"
+    retriever: "retriever\nKnowledge RAG\n7개 카드사 혜택·실적"
     knowledge: "Knowledge Base\nkorean-cards-benefits.md" {
       shape: page
     }
@@ -80,8 +79,8 @@ reasoning: "Multi-Agent Reasoning Layer\nKakao Enterprise · Be My Agent" {
   cardy -> subagents
 }
 
-# External Cardy Server. The four tiles group the exposed MCP tools.
-mcp: "External MCP Execution Layer\nCardy Server · Streamable HTTP /mcp" {
+# Cardy MCP Server. The four tiles group the exposed MCP tools.
+mcp: "MCP Execution Layer\nCardy Server · Streamable HTTP /mcp" {
   class: section
   grid-rows: 1
   grid-gap: 15
@@ -101,8 +100,8 @@ output: "Safety & Live UI Output" {
   width: 450
   *.class: node
 
-  guardrails: "출력 가드레일\nPII · 토큰 · 비밀번호 차단\n+ 비밀정보 마스킹" {
-    width: 255
+  guardrails: "출력 가드레일\nTokens · Passwords 차단\n+ 비밀정보 마스킹" {
+    width: 265
   }
   web: "웹 UI 자동 갱신"
   guardrails -> web

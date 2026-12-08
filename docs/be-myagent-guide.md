@@ -18,19 +18,23 @@ CODEF_MODE=mock
 .venv/bin/python -m uvicorn ledger.main:app --host 127.0.0.1 --port 8000 --root-path /cardy
 ```
 
-이 구성에서 Builder에 등록할 주소는 `https://hwangjang.com/cardy/mcp`입니다. 다른 도메인에 배포할 경우 `PUBLIC_ORIGIN`과 등록 주소를 실제 공개 주소에 맞춥니다.
+이 구성에서 자체 호스팅 MCP 주소는 `https://hwangjang.com/cardy/mcp`입니다 *(Claude Code·Codex·Antigravity 등 MCP 클라이언트에서 바로 연결 가능)*. Be My Agent 릴리즈용으로는 아래 2절의 **플랫폼 내부 MCP Server 배포(Git 소스 빌드)**를 사용합니다.
 
 > **시연·보안 참고**:
 > - 채팅으로 비밀번호를 입력해 가입·카드 연결하는 시연은 일회용 테스트 계정과 `CODEF_MODE=mock` 환경을 권장합니다.
 > - 이전 버전(선택 공유 규칙 DB)에서 MVP(그룹 전체 공유)로 전환할 때는 기존 회원의 과거 거래가 의도치 않게 노출되지 않도록 새 SQLite DB 경로(`DATABASE_PATH`)로 시작하세요.
 > - `/mcp`는 별도 API 키 없이 연결할 수 있으며, 로그인·가입을 제외한 모든 도구는 사용자별 `session_token`으로 보호됩니다. 서버 접근 자체를 키로 제한하고 싶을 때만 `.env`에 `MCP_API_KEY`를 설정하세요.
 
-## 2. 외부 MCP 등록
+## 2. MCP Server 등록 (플랫폼 내부 배포 권장)
 
-1. Be My Agent Builder에서 **리소스 → MCP Server → 외부 MCP 연결**을 엽니다.
-2. 서버 이름을 `Cardy`로 지정하고, URL에 `https://hwangjang.com/cardy/mcp`를 입력합니다. 전송 방식을 선택할 수 있으면 **Streamable HTTP**를 선택합니다.
-3. 인증 헤더는 별도로 설정하지 않아도 됩니다 *(서버 `.env`에 `MCP_API_KEY`를 설정한 경우에만 `X-MCP-API-Key` 헤더 입력)*.
-4. 연결을 저장하고 `auth_register`, `cards_list`, `dashboard_personal`, `transaction_create` 등 Cardy 도구 **23개**가 표시되는지 확인합니다.
+> **Be My Agent 릴리즈 보안 검수 기준**: 사용자 입력을 플랫폼 밖 서버로 전송하는 **외부 MCP 연결**은 릴리즈 검수에서 반려됩니다. 마켓플레이스 배포·심사용 에이전트에는 저장소 루트의 [`Dockerfile`](../Dockerfile)을 사용한 **플랫폼 내부 배포(Git 소스 빌드)**를 사용하세요.
+
+1. Be My Agent Builder에서 **리소스 → MCP Server → MCP Server 생성 → Git 소스 빌드**를 엽니다.
+2. **Git URL**에 `https://github.com/hugeson0235/cardy` *(브랜치 `main`, Dockerfile 경로 `Dockerfile`, 컨테이너 포트 `8000`)* 를 입력합니다.
+3. 환경 변수(`CODEF_MODE=mock`, `SYNC_ENABLED=false`, `DATABASE_PATH=/tmp/cardy/ledger.sqlite3`, 필요 시 데모 계정 변수)와 시크릿(`DEMO_ACCOUNT_PASSWORD`)을 등록한 뒤 **MCP Server 릴리즈 검수 → 배포(`운영 중`)**를 완료합니다.
+4. `운영 중` 상태가 된 MCP Server를 Builder 에이전트의 **MCP Tools** 노드에 연결하고 `auth_register`, `cards_list`, `dashboard_personal`, `transaction_create` 등 Cardy 도구 **23개**가 표시되는지 확인합니다.
+
+*(멀티에이전트 3종 구성, `Tokens/Passwords` 출력 가드레일, 데모 샌드박스 계정 상세 설정은 [멀티에이전트 구축 가이드](be-myagent-multi-agent.md)를 참고하세요.)*
 
 ## 3. Builder 플로우 구성
 

@@ -17,7 +17,7 @@
   <p>
     <img src="https://img.shields.io/badge/REST%20API-26-2374C9?style=flat-square" alt="REST API 26개" />
     <img src="https://img.shields.io/badge/MCP%20tools-23-2374C9?style=flat-square" alt="MCP 도구 23개" />
-    <img src="https://img.shields.io/badge/Backend%20tests-134-2374C9?style=flat-square" alt="백엔드 테스트 134개" />
+    <img src="https://img.shields.io/badge/Backend%20tests-137-2374C9?style=flat-square" alt="백엔드 테스트 137개" />
     <img src="https://img.shields.io/badge/Notion%20themes-10-2374C9?style=flat-square" alt="Notion 테마 10종" />
   </p>
   <p>
@@ -151,7 +151,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/agent-flow-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/agent-flow-light.png" />
-    <img src="docs/assets/agent-flow-light.png" alt="Cardy 멀티에이전트 오케스트레이션 및 외부 MCP 실행 흐름 (D2)" width="720" />
+    <img src="docs/assets/agent-flow-light.png" alt="Cardy 멀티에이전트 오케스트레이션 및 MCP 실행 흐름 (D2)" width="720" />
   </picture>
 </p>
 <p align="center">
@@ -159,8 +159,8 @@
 </p>
 
 - **세션 격리**: 웹 로그인은 `HttpOnly` 세션 쿠키를 사용하며, `/api/chat` 백엔드 프록시는 대화 전용 단기 토큰(2시간 TTL)을 별도 발급합니다. 새 대화 초기화 또는 웹 로그아웃 시 즉시 폐기됩니다.
-- **멀티에이전트 계층 분리**: Be My Agent 추론 계층의 메인 오케스트레이터 **`cardy`** 아래에 **`scanner`**(Vision 영수증·외화 OCR), **`categorizer`**(11대분류·32소분류 자동 분류), **`retriever`**(국내 7개 카드사 혜택·전월 실적 Knowledge RAG) 서브에이전트를 분리하고, 외부 MCP 실행(`Streamable HTTP /mcp` · 23개 도구)은 **`cardy`** 가 일원화해 통제합니다. ([멀티에이전트 가이드](docs/be-myagent-multi-agent.md) · [7개 카드사 Knowledge 문서](docs/knowledge/korean-cards-benefits.md))
-- **응답 비밀정보 마스킹 & 출력 가드레일**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, `BMA_API_KEY` 원문이 포함되면 안전한 안내 문구로 즉시 치환하며, Be My Agent Builder에서 개인정보(PII) 및 토큰·비밀번호 출력 차단 가드레일과 함께 동작합니다. ([단일 에이전트 연결 가이드](docs/be-myagent-guide.md#4-복사해서-쓸-에이전트-지시문))
+- **멀티에이전트 계층 분리**: Be My Agent 추론 계층의 메인 오케스트레이터 **`cardy`**(Vision 영수증·외화 판독 통합) 아래에 텍스트 전문 서브에이전트 2종 **`categorizer`**(11대분류·32소분류 자동 분류)와 **`retriever`**(국내 7개 카드사 혜택·전월 실적 Knowledge RAG)를 분리하고, MCP 실행(`Streamable HTTP /mcp` · 23개 도구)은 **`cardy`** 가 일원화해 통제합니다. ([멀티에이전트 가이드](docs/be-myagent-multi-agent.md) · [7개 카드사 Knowledge 문서](docs/knowledge/korean-cards-benefits.md))
+- **응답 비밀정보 마스킹 & 출력 가드레일**: 채팅 프록시는 응답 본문에 세션 쿠키, 대화 토큰, `BMA_API_KEY` 원문이 포함되면 안전한 안내 문구로 즉시 치환하며, Be My Agent Builder의 `Tokens/Passwords` 출력 가드레일(가계부 구성원 이름·이메일 오탐 방지)과 함께 동작합니다. ([멀티에이전트 가이드](docs/be-myagent-multi-agent.md#step-2-메인-에이전트-cardy-캔버스-배선))
 
 ---
 
@@ -187,7 +187,7 @@
 | **그룹** | **7개** · `/api/groups`, `invite-code`, `join`, `leave`, `members` 등 | **7개** · `groups_list`, `groups_create`, `groups_detail`, `groups_create_invite_code`, `groups_join`, `groups_leave`, `groups_remove_member` |
 | **웹 채팅** | **3개** · `/api/chat/status`, `/api/chat`, `/api/chat/{conversation_id}` | — |
 
-REST API 26개 외에 상태 확인용 `GET /healthz`를 제공합니다. 외부 MCP 서버(`/mcp`)는 별도 API 키 없이 Streamable HTTP URL만으로 바로 연결할 수 있으며, 각 사용자 데이터는 `auth_login` / `auth_register`로 발급받은 `session_token`으로 보호됩니다. 도구 인자와 플로우 구성은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md)를 참고하세요.
+REST API 26개 외에 상태 확인용 `GET /healthz`를 제공합니다. MCP 서버(`/mcp`)는 별도 API 키 없이 Streamable HTTP URL만으로 바로 연결할 수 있으며, 각 사용자 데이터는 `auth_login` / `auth_register`로 발급받은 `session_token`으로 보호됩니다. 플랫폼 배포와 플로우 구성은 [Be My Agent 연결 가이드](docs/be-myagent-guide.md) 및 [멀티에이전트 가이드](docs/be-myagent-multi-agent.md)를 참고하세요.
 
 ---
 
@@ -286,8 +286,9 @@ cardy/
 │   ├── diagrams/               # Isoflow(.isoflow.json) · D2(.d2) 원본 다이어그램 소스
 │   ├── knowledge/              # retriever 서브에이전트용 국내 7개 카드사 혜택 Knowledge 문서
 │   ├── be-myagent-guide.md     # Be My Agent MCP 연동 및 단일 에이전트 가이드
-│   └── be-myagent-multi-agent.md # 멀티에이전트(cardy·scanner·categorizer·retriever) 가이드
-├── tests/                   # 백엔드 단위·통합 테스트 (134개)
+│   └── be-myagent-multi-agent.md # 멀티에이전트(cardy·categorizer·retriever) 가이드
+├── tests/                   # 백엔드 단위·통합 테스트 (137개)
+├── Dockerfile               # Be My Agent 「MCP Server 배포」(Git 소스 빌드)용 컨테이너 이미지
 ├── .env.example
 └── LICENSE
 ```
@@ -347,7 +348,7 @@ npm --prefix frontend run publish:ui
 ## 테스트 및 빌드 검증
 
 ```bash
-# 백엔드 단위·통합 테스트 (134개)
+# 백엔드 단위·통합 테스트 (137개)
 .venv/bin/python -m unittest discover -s tests -v
 
 # 프런트엔드 타입체크 및 프로덕션 빌드

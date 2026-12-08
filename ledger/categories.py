@@ -167,6 +167,7 @@ _MODEL_INVALID = "AI 응답을 유효한 분류 결과로 확인할 수 없어�
 _MAX_TRANSACTION_ID = 2**63 - 1
 _PAYMENT_NUMBER = re.compile(r"(?<!\d)\d(?:[ .‐‑‒–—−-]*\d){12,}(?!\d)")
 _TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
+_JSON_FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*)\r?\n[ \t]*```", re.IGNORECASE | re.DOTALL)
 _TOOLS = [
     {"type": "function", "function": {
         "name": name, "description": description,
@@ -185,6 +186,19 @@ _INSTRUCTION = (
     "with a category when there is evidence for a plausible category but the judgment is uncertain. Use null "
     "for both IDs only when no purpose can be identified, and 'other' only for a known purpose outside the taxonomy. "
     "A payment processor alone does not identify the actual merchant or purpose. Do not invent evidence. "
+    "Use these Korean merchant cues when more specific evidence is unavailable:\n"
+    "- 배달의민족·쿠팡이츠·요기요·식당 → food/dining\n"
+    "- 스타벅스·블루보틀·카페·베이커리·디저트 → food/cafe\n"
+    "- 마트·트레이더스·마켓컬리·편의점 식료품 → food/groceries\n"
+    "- 쿠팡(일반)·네이버쇼핑·G마켓·11번가·올리브영 → shopping/general\n"
+    "- 의류·무신사 → shopping/apparel\n"
+    "- 다이소·이케아·오늘의집 → shopping/home_goods\n"
+    "- 애플스토어·하이마트 → shopping/electronics\n"
+    "- 버스·지하철·티머니·코레일·SRT → transport/transit\n"
+    "- 카카오택시·타다 → transport/taxi\n"
+    "- SKT·KT·LGU+·알뜰폰 → utilities/mobile\n"
+    "- 넷플릭스·유튜브·디즈니플러스·티빙·CGV·롯데시네마·메가박스 → leisure/performances\n"
+    "- PG/결제대행명 단독(예: KG이니시스·나이스페이·토스페이먼츠) → major_id와 minor_id 모두 null\n"
     'Respond with only a JSON object with these keys: {"major_id": string or null, '
     '"minor_id": string or null, "confidence": "high", "medium" or "low", "reason": string}. '
     'For major_id "other", use minor_id null. If supplied, the minor_id must belong to the major_id. '
@@ -355,8 +369,17 @@ def _claim_is_current(connection, job, token: str, now: float) -> bool:
     ).fetchone() is not None
 
 
+def strip_json_fence(content: str) -> str:
+    """Remove a Markdown JSON fence that wraps the entire response."""
+    if not isinstance(content, str):
+        raise TypeError("Model content must be text")
+    content = content.strip()
+    fenced = _JSON_FENCE.fullmatch(content)
+    return fenced.group(1) if fenced else content
+
+
 def _parse_model_result(content: str) -> CategoryResult:
-    answer = json.loads(content)
+    answer = json.loads(strip_json_fence(content))
     if not isinstance(answer, dict) or set(answer) != {"major_id", "minor_id", "confidence", "reason"}:
         raise ValueError
     major, minor, confidence, reason = (answer[key] for key in ("major_id", "minor_id", "confidence", "reason"))
@@ -401,7 +424,7 @@ def _model_result(db: Database, gateway: LetsurGateway, job, token: str,
                 function = call["function"]
                 name = function["name"]
                 if (call["type"] != "function" or not _TOOL_ID.fullmatch(call_id) or call_id in seen_ids
-                        or name in seen_tools or json.loads(function["arguments"]) != {}):
+                        or name in seen_tools or json.loads(strip_json_fence(function["arguments"])) != {}):
                     raise ValueError
                 result = _tool_response(db, job, name)
                 seen_ids.add(call_id)

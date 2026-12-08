@@ -1,9 +1,11 @@
-"""Authenticated web proxy for the Be My Agent Cardy assistant."""
+"""Authenticated web chat for the Cardy assistant."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 import re
 import threading
@@ -19,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from . import identity
 from .config import Settings
 from .db import Database
+from .local_agent import LocalLetsurAgent
 
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -26,6 +29,7 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 _CHAT_TOKEN_TTL = 2 * 60 * 60
 _CONVERSATION_TTL = 6 * 60 * 60
 _MAX_CONVERSATIONS = 256
+_MAX_HISTORY_MESSAGES = 100
 _MAX_IMAGES = 4
 _MAX_IMAGE_BYTES = 5 * 1024 * 1024
 _MAX_TOTAL_IMAGE_BYTES = 15 * 1024 * 1024
@@ -83,11 +87,53 @@ class _RemoteConversation:
     bma_session_id: str | None = None
 
 
+@dataclass
+class _LocalConversation:
+    updated_at: float
+    history: deque[dict[str, str]] = field(default_factory=lambda: deque(maxlen=_MAX_HISTORY_MESSAGES))
+    turn_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
 class ChatSessionStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._entries: dict[str, _Conversation] = {}
+        self._local_entries: dict[tuple[int, str], _LocalConversation] = {}
         self._remote_entries: dict[tuple[bytes, str], _RemoteConversation] = {}
+
+    def acquire_local(self, user_id: int, conversation_id: str | None) -> tuple[str, _LocalConversation]:
+        now = time.time()
+        with self._lock:
+            expired = [
+                key for key, entry in self._local_entries.items()
+                if now - entry.updated_at > _CONVERSATION_TTL
+            ]
+            for key in expired:
+                del self._local_entries[key]
+            if conversation_id and (entry := self._local_entries.get((user_id, conversation_id))) is not None:
+                entry.updated_at = now
+                return conversation_id, entry
+            if len(self._local_entries) >= _MAX_CONVERSATIONS:
+                oldest = min(self._local_entries, key=lambda key: self._local_entries[key].updated_at)
+                del self._local_entries[oldest]
+            conversation_id = uuid4().hex
+            entry = _LocalConversation(updated_at=now)
+            self._local_entries[(user_id, conversation_id)] = entry
+            return conversation_id, entry
+
+    def local_history(self, user_id: int, conversation_id: str, entry: _LocalConversation) -> list[dict[str, str]]:
+        with self._lock:
+            if self._local_entries.get((user_id, conversation_id)) is not entry:
+                raise HTTPException(409, "대화가 종료되었어요. 새 대화를 시작해 주세요.")
+            return list(entry.history)
+
+    def remember_local_turn(
+        self, user_id: int, conversation_id: str, entry: _LocalConversation, message: str, reply: str
+    ) -> None:
+        with self._lock:
+            if self._local_entries.get((user_id, conversation_id)) is entry:
+                entry.history.extend(({"role": "user", "content": message}, {"role": "assistant", "content": reply}))
+                entry.updated_at = time.time()
 
     def _prune_locked(self, now: float) -> list[str]:
         expired = [
@@ -190,6 +236,7 @@ class ChatSessionStore:
     def close(self, db: Database, user_id: int, conversation_id: str) -> None:
         token: str | None = None
         with self._lock:
+            self._local_entries.pop((user_id, conversation_id), None)
             entry = self._entries.get(conversation_id)
             if entry is not None and entry.user_id == user_id:
                 token = self._entries.pop(conversation_id).chat_token
@@ -198,6 +245,9 @@ class ChatSessionStore:
 
     def close_for_user(self, db: Database, user_id: int) -> None:
         with self._lock:
+            local_keys = [key for key in self._local_entries if key[0] == user_id]
+            for key in local_keys:
+                del self._local_entries[key]
             cids = [cid for cid, entry in self._entries.items() if entry.user_id == user_id]
             tokens = [self._entries.pop(cid).chat_token for cid in cids]
         for token in tokens:
@@ -344,11 +394,56 @@ def _bma_config(settings: Settings, *, demo: bool) -> tuple[str, str]:
     return settings.bma_agent_url, settings.bma_api_key
 
 
+def _local_chat_enabled(request: Request, user_id: int) -> bool:
+    state = request.app.state
+    demo = getattr(state, "demo_service", None)
+    return state.settings.letsur_chat_enabled and (demo is None or not demo.is_sandbox_user(user_id))
+
+
+def _local_input(message: str, context: ChatContext | None) -> str:
+    if context is None:
+        return message
+    lines = []
+    if page := _PAGE_LABELS.get((context.page or "").strip()):
+        lines.append(f"현재 화면: {page}")
+    if context.month and _MONTH_PATTERN.fullmatch(context.month):
+        lines.append(f"조회 월: {context.month}")
+    if context.group_id:
+        lines.append(f"현재 그룹 ID: {context.group_id}")
+    return "\n".join([*lines, "", message]) if lines else message
+
+
+async def _send_local_chat(
+    request: Request, user_id: int, payload: ChatMessageRequest, message: str, files: list[dict[str, str]]
+) -> dict:
+    settings: Settings = request.app.state.settings
+    store: ChatSessionStore = request.app.state.chat_store
+    deadline = asyncio.get_running_loop().time() + min(settings.letsur_chat_timeout_seconds, 300)
+    conv_id, entry = store.acquire_local(user_id, payload.conversation_id)
+    try:
+        async with asyncio.timeout_at(deadline):
+            await entry.turn_lock.acquire()
+    except TimeoutError:
+        raise HTTPException(504, "Cardy AI 응답 시간이 초과되었어요. 잠시 후 다시 시도해 주세요.") from None
+
+    try:
+        history = store.local_history(user_id, conv_id, entry)
+        agent = LocalLetsurAgent(request, user_id)
+        reply, compact_text = await agent.reply(
+            _local_input(message or _DEFAULT_IMAGE_PROMPT, payload.context), files, history, deadline=deadline,
+        )
+        store.remember_local_turn(user_id, conv_id, entry, compact_text, reply)
+    finally:
+        entry.turn_lock.release()
+    return {"conversation_id": conv_id, "reply": reply}
+
+
 @router.get("/status")
 def chat_status(request: Request) -> dict:
-    _, remote_token = _chat_session(request)
-    agent_url, api_key = _bma_config(request.app.state.settings, demo=remote_token is not None)
-    return {"configured": bool(agent_url and api_key)}
+    user, remote_token = _chat_session(request)
+    settings: Settings = request.app.state.settings
+    agent_url, api_key = _bma_config(settings, demo=remote_token is not None)
+    return {"configured": bool(agent_url and api_key) or (remote_token is None and _local_chat_enabled(request, user["id"]))}
 
 
 @router.post("")
@@ -363,6 +458,8 @@ async def send_chat_message(payload: ChatMessageRequest, request: Request) -> di
         raise HTTPException(422, "메시지를 입력하거나 사진을 첨부해 주세요.")
     agent_url, api_key = _bma_config(settings, demo=remote_token is not None)
     if not agent_url or not api_key:
+        if remote_token is None and _local_chat_enabled(request, user["id"]):
+            return await _send_local_chat(request, user["id"], payload, message, files)
         raise HTTPException(503, "Cardy AI 에이전트 배포를 준비 중이에요. 연결이 완료되면 바로 대화할 수 있어요.")
     store: ChatSessionStore = request.app.state.chat_store
     browser_session_hash = None

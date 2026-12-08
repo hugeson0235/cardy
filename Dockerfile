@@ -12,6 +12,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY ledger ./ledger
+COPY docs/knowledge/korean-cards-benefits.md ./docs/knowledge/
 RUN mkdir -p /app/ledger/static /tmp/cardy \
     && useradd --uid 10001 --create-home --shell /usr/sbin/nologin cardy \
     && chown -R cardy:cardy /app /tmp/cardy \

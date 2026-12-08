@@ -11,7 +11,10 @@ __pycache__
 *.key
 data/
 backups/
-docs/
+docs/*
+!docs/knowledge/
+docs/knowledge/*
+!docs/knowledge/korean-cards-benefits.md
 frontend/
 tests/
 ledger/static/ui/

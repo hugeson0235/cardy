@@ -208,6 +208,7 @@ TOOLS = {
     "groups_leave": Tool(GroupIdInput, "공유 가계부 그룹에서 탈퇴합니다. 구성원이 모두 탈퇴하면 그룹이 삭제됩니다."),
     "groups_remove_member": Tool(MemberInput, "그룹 소유자 권한으로 지정된 구성원을 내보내고 기존 초대 코드를 무효화합니다."),
 }
+WEB_TOOLS = {name: tool for name, tool in TOOLS.items() if name not in {*_AUTH_TOOLS, "auth_logout"}}
 
 
 def _list_tools() -> dict:
@@ -316,7 +317,6 @@ def _validation_message(name: str, error: ValidationError) -> str:
 
 
 def _call_tool(request: Request, name: str, arguments: dict) -> dict:
-    tool = TOOLS[name]
     user = None
     if name not in _AUTH_TOOLS:
         token = arguments.get("session_token")
@@ -324,6 +324,22 @@ def _call_tool(request: Request, name: str, arguments: dict) -> dict:
         if user is None:
             return _tool_result(LOGIN_REQUIRED, error=True)
 
+    return _execute_tool(request, name, arguments, user)
+
+
+def call_web_tool(request: Request, user_id: int, name: str, arguments: dict) -> dict:
+    """Execute a shared ledger tool under the verified web session."""
+    if name not in WEB_TOOLS or "session_token" in arguments:
+        return _tool_result(INVALID_ARGUMENTS, error=True)
+    user = identity._local_web_user(request)
+    if user is None or user["id"] != user_id:
+        return _tool_result(LOGIN_REQUIRED, error=True)
+    # Use the same input model as MCP. Only the server supplies the session field.
+    return _execute_tool(request, name, {**arguments, "session_token": request.cookies[identity.SESSION_COOKIE]}, user)
+
+
+def _execute_tool(request: Request, name: str, arguments: dict, user: dict | None) -> dict:
+    tool = TOOLS[name]
     if tool.free_text_argument is not None:
         value = arguments.get(tool.free_text_argument)
         if isinstance(value, str) and has_unsafe_mcp_text(value):

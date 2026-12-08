@@ -9,6 +9,8 @@ from dotenv import load_dotenv
 
 
 LETSUR_BASE_URL = "https://gw.letsur.ai/v1"
+_LETSUR_CHAT_TIMEOUT_RANGE = (10, 300)
+_LETSUR_CHAT_TOOL_CALL_RANGE = (1, 50)
 
 
 def _flag(name: str, default: bool) -> bool:
@@ -20,10 +22,14 @@ def _flag(name: str, default: bool) -> bool:
     return value in {"1", "true"}
 
 
-def _number(name: str, default: int, minimum: int, maximum: int) -> int:
-    value = int(os.getenv(name) or default)
+def _check_number(name: str, value: int, minimum: int, maximum: int) -> None:
     if not minimum <= value <= maximum:
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
+
+
+def _number(name: str, default: int, minimum: int, maximum: int) -> int:
+    value = int(os.getenv(name) or default)
+    _check_number(name, value, minimum, maximum)
     return value
 
 
@@ -56,6 +62,10 @@ class Settings:
     demo_mcp_api_key: str = field(default="", repr=False)
     demo_bma_agent_url: str = ""
     demo_bma_api_key: str = field(default="", repr=False)
+    letsur_chat_model: str = ""
+    letsur_guardrail_model: str = ""
+    letsur_chat_timeout_seconds: int = 120
+    letsur_chat_max_tool_calls: int = 30
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "demo_account_email", self.demo_account_email.strip())
@@ -65,6 +75,10 @@ class Settings:
     @property
     def demo_remote_mcp_enabled(self) -> bool:
         return bool(self.demo_account_email and self.demo_account_password and self.demo_mcp_url and self.demo_mcp_api_key)
+
+    @property
+    def letsur_chat_enabled(self) -> bool:
+        return bool(self.letsur_api_key and self.letsur_chat_model)
 
     @classmethod
     def from_env(cls):
@@ -88,6 +102,14 @@ class Settings:
             letsur_base_url=(os.getenv("LETSUR_BASE_URL", "").strip() or LETSUR_BASE_URL).rstrip("/"),
             letsur_api_key=os.getenv("LETSUR_API_KEY", "").strip(),
             letsur_model=os.getenv("LETSUR_MODEL", "").strip(),
+            letsur_chat_model=os.getenv("LETSUR_CHAT_MODEL", "").strip(),
+            letsur_guardrail_model=os.getenv("LETSUR_GUARDRAIL_MODEL", "").strip(),
+            letsur_chat_timeout_seconds=_number(
+                "LETSUR_CHAT_TIMEOUT_SECONDS", cls.letsur_chat_timeout_seconds, *_LETSUR_CHAT_TIMEOUT_RANGE,
+            ),
+            letsur_chat_max_tool_calls=_number(
+                "LETSUR_CHAT_MAX_TOOL_CALLS", cls.letsur_chat_max_tool_calls, *_LETSUR_CHAT_TOOL_CALL_RANGE,
+            ),
             mcp_api_key=os.getenv("MCP_API_KEY", "").strip(),
             bma_agent_url=os.getenv("BMA_AGENT_URL", "").strip(),
             bma_api_key=os.getenv("BMA_API_KEY", "").strip(),
@@ -103,6 +125,8 @@ class Settings:
         )
 
     def validate(self) -> None:
+        _check_number("LETSUR_CHAT_TIMEOUT_SECONDS", self.letsur_chat_timeout_seconds, *_LETSUR_CHAT_TIMEOUT_RANGE)
+        _check_number("LETSUR_CHAT_MAX_TOOL_CALLS", self.letsur_chat_max_tool_calls, *_LETSUR_CHAT_TOOL_CALL_RANGE)
         if self.codef_mode not in {"mock", "sandbox", "demo", "live"}:
             raise ValueError("CODEF_MODE must be mock, sandbox, demo, or live")
         if self.codef_mode != "mock" and not all((self.codef_client_id, self.codef_client_secret, self.codef_public_key)):

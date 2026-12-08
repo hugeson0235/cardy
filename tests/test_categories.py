@@ -239,6 +239,22 @@ class CategoryTest(unittest.TestCase):
         self.assertEqual(self.classification(first), ("shopping", None, "classified", "model"))
         self.assertEqual(self.classification(second), (None, None, "unidentifiable", "none"))
 
+    def test_model_accepts_json_inside_an_optional_markdown_fence(self):
+        for language in ("json", ""):
+            with self.subTest(language=language):
+                tx = self.transaction("두리카로")
+                response = answer("food", "cafe")
+                response["content"] = f" \n```{language}\n{response['content']}\n```\n "
+                self.assertTrue(categories.process_category_job(self.db, Model(response)))
+                self.assertEqual(self.classification(tx), ("food", "cafe", "classified", "model"))
+
+    def test_model_rejects_prose_after_a_fenced_json_response(self):
+        tx = self.transaction("두리카로")
+        response = answer("food", "cafe")
+        response["content"] = f"```json\n{response['content']}\n```\n추가 설명"
+        self.assertTrue(categories.process_category_job(self.db, Model(response)))
+        self.assertEqual(self.classification(tx), (None, None, "failed", "none"))
+
     def test_merchant_hints_classify_immediately_without_a_model_call(self):
         tx = self.transaction("푸드네트워크")
         model = Model(answer("shopping", "general"))
@@ -441,7 +457,7 @@ class CategoryTest(unittest.TestCase):
         model = Model({
             "content": None, "tool_calls": [{
                 "id": "call_1", "type": "function",
-                "function": {"name": "lookup_my_corrections", "arguments": "{}"},
+                "function": {"name": "lookup_my_corrections", "arguments": "```json\n{}\n```"},
             }],
         }, answer("food", "cafe"))
 
@@ -449,6 +465,7 @@ class CategoryTest(unittest.TestCase):
         self.assertEqual(self.classification(tx), ("food", "cafe", "classified", "model"))
         first_prompt = json.loads(model.calls[0][0][-1]["content"])
         self.assertEqual(first_prompt, {"merchant": "미확인결제", "kind": "purchase"})
+        self.assertEqual(model.calls[1][0][-2]["tool_calls"][0]["function"]["arguments"], "{}")
         tool_response = json.loads(model.calls[1][0][-1]["content"])
         self.assertEqual(tool_response, [{"major_id": "food", "minor_id": "cafe", "count": 1}])
 
@@ -457,7 +474,7 @@ class CategoryTest(unittest.TestCase):
         model = Model({
             "content": None, "tool_calls": [{
                 "id": "call_1", "type": "function",
-                "function": {"name": "lookup_my_corrections", "arguments": '{"user_id":2}'},
+                "function": {"name": "lookup_my_corrections", "arguments": '```json\n{"user_id":2}\n```'},
             }],
         })
         self.assertTrue(categories.process_category_job(self.db, model))
@@ -507,3 +524,18 @@ class GatewayTest(unittest.TestCase):
             with self.assertRaises(GatewayError):
                 gateway.complete([])
         outgoing.assert_not_called()
+
+
+class LetsurChatSettingsTest(unittest.TestCase):
+    def test_validate_enforces_chat_timeout_and_tool_call_bounds(self):
+        for timeout, calls in ((10, 1), (300, 50)):
+            Settings(letsur_chat_timeout_seconds=timeout, letsur_chat_max_tool_calls=calls).validate()
+
+        for name, values in (
+            ("LETSUR_CHAT_TIMEOUT_SECONDS", {"letsur_chat_timeout_seconds": 9}),
+            ("LETSUR_CHAT_TIMEOUT_SECONDS", {"letsur_chat_timeout_seconds": 301}),
+            ("LETSUR_CHAT_MAX_TOOL_CALLS", {"letsur_chat_max_tool_calls": 0}),
+            ("LETSUR_CHAT_MAX_TOOL_CALLS", {"letsur_chat_max_tool_calls": 51}),
+        ):
+            with self.subTest(values=values), self.assertRaisesRegex(ValueError, name):
+                Settings(**values).validate()

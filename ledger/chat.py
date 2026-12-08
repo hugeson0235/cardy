@@ -14,8 +14,10 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 import httpx
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from . import identity
+from .config import Settings
 from .db import Database
 
 
@@ -75,10 +77,17 @@ class _Conversation:
     updated_at: float = 0.0
 
 
+@dataclass
+class _RemoteConversation:
+    updated_at: float
+    bma_session_id: str | None = None
+
+
 class ChatSessionStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._entries: dict[str, _Conversation] = {}
+        self._remote_entries: dict[tuple[bytes, str], _RemoteConversation] = {}
 
     def _prune_locked(self, now: float) -> list[str]:
         expired = [
@@ -134,10 +143,47 @@ class ChatSessionStore:
             entry.updated_at = now
             return cid, entry.chat_token, entry.bma_session_id
 
-    def update_bma_session(self, conversation_id: str, user_id: int, bma_session_id: str | None) -> None:
+    def acquire_remote(
+        self, browser_session_hash: bytes, conversation_id: str | None
+    ) -> tuple[str, str | None]:
+        now = time.time()
         with self._lock:
-            entry = self._entries.get(conversation_id)
-            if entry is not None and entry.user_id == user_id:
+            expired = [
+                key for key, entry in self._remote_entries.items()
+                if now - entry.updated_at > _CONVERSATION_TTL
+            ]
+            for key in expired:
+                del self._remote_entries[key]
+
+            if conversation_id:
+                entry = self._remote_entries.get((browser_session_hash, conversation_id))
+                if entry is not None:
+                    entry.updated_at = now
+                    return conversation_id, entry.bma_session_id
+
+            if len(self._remote_entries) >= _MAX_CONVERSATIONS:
+                oldest = min(self._remote_entries, key=lambda key: self._remote_entries[key].updated_at)
+                del self._remote_entries[oldest]
+            conversation_id = uuid4().hex
+            self._remote_entries[(browser_session_hash, conversation_id)] = _RemoteConversation(updated_at=now)
+            return conversation_id, None
+
+    def update_bma_session(
+        self,
+        conversation_id: str,
+        user_id: int,
+        bma_session_id: str | None,
+        *,
+        browser_session_hash: bytes | None = None,
+    ) -> None:
+        with self._lock:
+            entry: _Conversation | _RemoteConversation | None
+            if browser_session_hash is None:
+                local_entry = self._entries.get(conversation_id)
+                entry = local_entry if local_entry is not None and local_entry.user_id == user_id else None
+            else:
+                entry = self._remote_entries.get((browser_session_hash, conversation_id))
+            if entry is not None:
                 entry.bma_session_id = bma_session_id
                 entry.updated_at = time.time()
 
@@ -156,6 +202,16 @@ class ChatSessionStore:
             tokens = [self._entries.pop(cid).chat_token for cid in cids]
         for token in tokens:
             identity.logout_session(db, token)
+
+    def close_remote(self, browser_session_hash: bytes, conversation_id: str) -> None:
+        with self._lock:
+            self._remote_entries.pop((browser_session_hash, conversation_id), None)
+
+    def close_browser_session(self, browser_session_hash: bytes) -> None:
+        with self._lock:
+            keys = [key for key in self._remote_entries if key[0] == browser_session_hash]
+            for key in keys:
+                del self._remote_entries[key]
 
 
 def _sanitize_filename(filename: str, mime_type: str, index: int) -> str:
@@ -268,39 +324,58 @@ def _extract_reply(data: object) -> str:
     return ""
 
 
-def _scrub_secrets(reply: str, secrets_to_hide: tuple[str, ...]) -> str:
+def _scrub_secrets(reply: str, secrets_to_hide: tuple[str, ...], *, minimum_length: int = 8) -> str:
     for secret in secrets_to_hide:
-        if secret and len(secret) >= 8 and secret in reply:
+        if len(secret) >= minimum_length and secret in reply:
             return "보안 정책상 인증 정보는 표시할 수 없어요. 다시 요청해 주세요."
     return reply
 
 
-def _is_configured(request: Request) -> bool:
-    settings = request.app.state.settings
-    return bool(settings.bma_agent_url and settings.bma_api_key)
+def _chat_session(request: Request) -> tuple[dict, str | None]:
+    demo_proxy = getattr(request.app.state, "demo_proxy", None)
+    if demo_proxy is not None and (session := demo_proxy.get_session(request)) is not None:
+        return session
+    return identity.require_user(request), None
+
+
+def _bma_config(settings: Settings, *, demo: bool) -> tuple[str, str]:
+    if demo:
+        return settings.demo_bma_agent_url or settings.bma_agent_url, settings.demo_bma_api_key or settings.bma_api_key
+    return settings.bma_agent_url, settings.bma_api_key
 
 
 @router.get("/status")
 def chat_status(request: Request) -> dict:
-    identity.require_user(request)
-    return {"configured": _is_configured(request)}
+    _, remote_token = _chat_session(request)
+    agent_url, api_key = _bma_config(request.app.state.settings, demo=remote_token is not None)
+    return {"configured": bool(agent_url and api_key)}
 
 
 @router.post("")
 async def send_chat_message(payload: ChatMessageRequest, request: Request) -> dict:
-    user = identity.require_user(request)
-    identity._rate_limit(request, f"chat:{user['id']}", 60)
+    user, remote_token = await run_in_threadpool(_chat_session, request)
+    settings: Settings = request.app.state.settings
+    rate_limit_action = f"chat:demo:{user['id']}" if remote_token is not None else f"chat:{user['id']}"
+    identity._rate_limit(request, rate_limit_action, 60)
     message = payload.message.strip()
     files = _validate_images(payload.images)
     if not message and not files:
         raise HTTPException(422, "메시지를 입력하거나 사진을 첨부해 주세요.")
-    if not _is_configured(request):
+    agent_url, api_key = _bma_config(settings, demo=remote_token is not None)
+    if not agent_url or not api_key:
         raise HTTPException(503, "Cardy AI 에이전트 배포를 준비 중이에요. 연결이 완료되면 바로 대화할 수 있어요.")
-    settings = request.app.state.settings
-    db = request.app.state.db
     store: ChatSessionStore = request.app.state.chat_store
-    conv_id, chat_token, bma_session_id = store.acquire(db, user["id"], payload.conversation_id)
+    browser_session_hash = None
+    if remote_token is not None:
+        browser_session_hash = identity._token_hash(request.cookies[identity.SESSION_COOKIE])
+        conv_id, bma_session_id = store.acquire_remote(browser_session_hash, payload.conversation_id)
+        chat_token = remote_token
+    else:
+        conv_id, chat_token, bma_session_id = store.acquire(request.app.state.db, user["id"], payload.conversation_id)
     input_value = _format_input(user, chat_token, message, payload.context, image_count=len(files))
+
+    def remember_session(session_id: str | None) -> None:
+        store.update_bma_session(conv_id, user["id"], session_id, browser_session_hash=browser_session_hash)
 
     async def invoke(session_id: str | None) -> httpx.Response:
         body: dict[str, object] = {
@@ -314,15 +389,15 @@ async def send_chat_message(payload: ChatMessageRequest, request: Request) -> di
             body["session_id"] = session_id
         async with httpx.AsyncClient(timeout=float(settings.bma_timeout_seconds), follow_redirects=False) as client:
             return await client.post(
-                settings.bma_agent_url,
-                headers={"x-api-key": settings.bma_api_key},
+                agent_url,
+                headers={"x-api-key": api_key},
                 json=body,
             )
 
     try:
         response = await invoke(bma_session_id)
         if response.status_code == 409 and bma_session_id:
-            store.update_bma_session(conv_id, user["id"], None)
+            remember_session(None)
             response = await invoke(None)
     except httpx.TimeoutException:
         raise HTTPException(504, "Cardy AI 응답 시간이 초과되었어요. 잠시 후 다시 시도해 주세요.") from None
@@ -347,27 +422,27 @@ async def send_chat_message(payload: ChatMessageRequest, request: Request) -> di
 
     new_bma_session = data.get("session_id") if isinstance(data, dict) else None
     if isinstance(new_bma_session, str) and new_bma_session.strip():
-        store.update_bma_session(conv_id, user["id"], new_bma_session.strip())
+        remember_session(new_bma_session.strip())
 
     reply = _extract_reply(data)
     if not reply:
         raise HTTPException(502, "Cardy AI에서 빈 응답이 돌아왔어요. 다시 시도해 주세요.")
 
-    reply = _scrub_secrets(
-        reply,
-        (
-            chat_token,
-            settings.bma_api_key,
-            settings.mcp_api_key,
-            request.cookies.get(identity.SESSION_COOKIE) or "",
-        ),
-    )
+    secrets = (chat_token, settings.bma_api_key, settings.mcp_api_key, request.cookies.get(identity.SESSION_COOKIE, ""))
+    if remote_token is not None:
+        secrets += (settings.demo_mcp_api_key, settings.demo_bma_api_key)
+    reply = _scrub_secrets(reply, secrets, minimum_length=1 if remote_token is not None else 8)
     return {"conversation_id": conv_id, "reply": reply}
 
 
 @router.delete("/{conversation_id}")
 def reset_chat_conversation(conversation_id: str, request: Request) -> dict:
-    user = identity.require_user(request)
+    user, remote_token = _chat_session(request)
     if _CONVERSATION_ID_PATTERN.fullmatch(conversation_id):
-        request.app.state.chat_store.close(request.app.state.db, user["id"], conversation_id)
+        store: ChatSessionStore = request.app.state.chat_store
+        if remote_token is not None:
+            browser_session_hash = identity._token_hash(request.cookies[identity.SESSION_COOKIE])
+            store.close_remote(browser_session_hash, conversation_id)
+        else:
+            store.close(request.app.state.db, user["id"], conversation_id)
     return {"ok": True}

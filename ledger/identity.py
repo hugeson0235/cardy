@@ -3,11 +3,15 @@ import re
 import secrets
 import sqlite3
 import time
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from .db import Database
+
+if TYPE_CHECKING:
+    from .demo_proxy import DemoMcpProxy
 
 
 SCHEMA = """
@@ -168,11 +172,33 @@ def get_user_by_token(db: Database, token: str | None) -> dict | None:
     return dict(user) if user is not None else None
 
 
-def require_user(request: Request) -> dict:
+def get_demo_proxy(request: Request) -> "DemoMcpProxy | None":
+    proxy = getattr(request.app.state, "demo_proxy", None)
+    if proxy is not None and proxy.get_session(request) is not None:
+        return proxy
+    return None
+
+
+def _local_web_user(request: Request) -> dict | None:
     user = get_user_by_token(request.app.state.db, request.cookies.get(SESSION_COOKIE))
+    proxy = getattr(request.app.state, "demo_proxy", None)
+    if user is not None and proxy is not None and proxy.is_demo_email(user["email"]):
+        return None
+    return user
+
+
+def require_user(request: Request) -> dict:
+    user = _local_web_user(request)
     if user is None:
         raise HTTPException(401, "로그인이 필요해요.")
     return user
+
+
+def require_web_session(request: Request) -> "tuple[DemoMcpProxy | None, dict | None]":
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy, None
+    return None, require_user(request)
 
 
 def _rate_limit(request: Request, action: str, limit: int) -> None:
@@ -209,7 +235,11 @@ def _cookie_options(request: Request) -> dict:
 
 
 def _set_session_cookie(request: Request, response: Response, token: str) -> None:
-    logout_session(request.app.state.db, request.cookies.get(SESSION_COOKIE))
+    db = request.app.state.db
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        proxy.forget_session(request, db)
+    logout_session(db, request.cookies.get(SESSION_COOKIE))
     response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_MAX_AGE, **_cookie_options(request))
 
 
@@ -217,6 +247,9 @@ def _set_session_cookie(request: Request, response: Response, token: str) -> Non
 def register(data: Registration, request: Request, response: Response) -> dict:
     email = normalize_email(data.email)
     _rate_limit(request, "register", 20)
+    proxy = getattr(request.app.state, "demo_proxy", None)
+    if proxy is not None and proxy.is_demo_email(email):
+        raise HTTPException(409, "이미 가입된 이메일이에요.")
     user, token = register_user(request.app.state.db, email, data.password, data.name or "")
     _set_session_cookie(request, response, token)
     return {"user": user}
@@ -226,18 +259,28 @@ def register(data: Registration, request: Request, response: Response) -> dict:
 def login(data: Credentials, request: Request, response: Response) -> dict:
     email = normalize_email(data.email)
     _rate_limit(request, "login", 30)
-    user, token = login_user(request.app.state.db, email, data.password)
+    db = request.app.state.db
+    proxy = getattr(request.app.state, "demo_proxy", None)
+    if proxy is not None and proxy.is_demo_email(email):
+        user, token = proxy.login(db, email, data.password)
+    else:
+        user, token = login_user(db, email, data.password)
     _set_session_cookie(request, response, token)
     return {"user": user}
 
 
 @router.post("/logout")
 def logout(request: Request, response: Response) -> dict:
+    db = request.app.state.db
+    proxy = getattr(request.app.state, "demo_proxy", None)
+    if proxy is not None and proxy.logout(request, db):
+        response.delete_cookie(SESSION_COOKIE, **_cookie_options(request))
+        return {"ok": True}
     token = request.cookies.get(SESSION_COOKIE)
-    user = get_user_by_token(request.app.state.db, token)
+    user = _local_web_user(request)
     if user is not None and hasattr(request.app.state, "chat_store"):
-        request.app.state.chat_store.close_for_user(request.app.state.db, user["id"])
-    logout_session(request.app.state.db, token)
+        request.app.state.chat_store.close_for_user(db, user["id"])
+    logout_session(db, token)
     demo_service = getattr(request.app.state, "demo_service", None)
     if user is not None and demo_service is not None:
         demo_service.reset_if_demo_user(user["id"])
@@ -247,4 +290,12 @@ def logout(request: Request, response: Response) -> dict:
 
 @router.get("/me")
 def me(request: Request) -> dict:
-    return {"user": get_user_by_token(request.app.state.db, request.cookies.get(SESSION_COOKIE))}
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        try:
+            return proxy.call_tool(request, "auth_me", {})
+        except HTTPException as error:
+            if error.status_code == 401:
+                return {"user": None}
+            raise
+    return {"user": _local_web_user(request)}

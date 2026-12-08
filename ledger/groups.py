@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel
 
 from .db import Database
-from .identity import require_user
+from .identity import require_web_session
 
 
 SCHEMA = """
@@ -198,35 +198,56 @@ def remove_group_member(db: Database, user_id: int, group_id: int, member_id: in
 
 
 @router.get("")
-def list_groups(request: Request, user: dict = Depends(require_user)) -> dict:
+def list_groups(request: Request, session=Depends(require_web_session)) -> dict:
+    proxy, user = session
+    if proxy is not None:
+        return proxy.call_tool(request, "groups_list", {})
     return list_user_groups(request.app.state.db, user["id"])
 
 
 @router.post("", status_code=201)
-def create_group(data: GroupInput, request: Request, user: dict = Depends(require_user)) -> dict:
+def create_group(data: GroupInput, request: Request, session=Depends(require_web_session)) -> dict:
+    proxy, user = session
+    if proxy is not None:
+        return proxy.call_tool(request, "groups_create", {"name": data.name})
     return create_user_group(request.app.state.db, user["id"], data.name)
 
 
 @router.post("/join")
-def join_group(data: JoinInput, request: Request, user: dict = Depends(require_user)) -> dict:
+def join_group(data: JoinInput, request: Request, session=Depends(require_web_session)) -> dict:
+    proxy, user = session
+    if proxy is not None:
+        return proxy.call_tool(request, "groups_join", {"invite_code": data.invite_code})
     return join_group_by_code(request.app.state.db, user["id"], data.invite_code)
 
 
 @router.get("/{group_id}")
-def group_detail(group_id: RecordId, request: Request, user: dict = Depends(require_user)) -> dict:
+def group_detail(group_id: RecordId, request: Request, session=Depends(require_web_session)) -> dict:
+    proxy, user = session
+    if proxy is not None:
+        return proxy.call_tool(request, "groups_detail", {"group_id": group_id})
     return get_group_detail(request.app.state.db, user["id"], group_id)
 
 
 @router.post("/{group_id}/invite-code")
-def create_invite_code(group_id: RecordId, request: Request, user: dict = Depends(require_user)) -> dict:
+def create_invite_code(group_id: RecordId, request: Request, session=Depends(require_web_session)) -> dict:
+    proxy, user = session
+    if proxy is not None:
+        return proxy.call_tool(request, "groups_create_invite_code", {"group_id": group_id})
     return issue_invite_code(request.app.state.db, user["id"], group_id)
 
 
 @router.post("/{group_id}/leave")
-def leave_group(group_id: RecordId, request: Request, user: dict = Depends(require_user)) -> dict:
+def leave_group(group_id: RecordId, request: Request, session=Depends(require_web_session)) -> dict:
+    proxy, user = session
+    if proxy is not None:
+        return proxy.call_tool(request, "groups_leave", {"group_id": group_id})
     return leave_user_group(request.app.state.db, user["id"], group_id)
 
 
 @router.delete("/{group_id}/members/{user_id}")
-def remove_member(group_id: RecordId, user_id: RecordId, request: Request, owner: dict = Depends(require_user)) -> dict:
+def remove_member(group_id: RecordId, user_id: RecordId, request: Request, session=Depends(require_web_session)) -> dict:
+    proxy, owner = session
+    if proxy is not None:
+        return proxy.call_tool(request, "groups_remove_member", {"group_id": group_id, "user_id": user_id})
     return remove_group_member(request.app.state.db, owner["id"], group_id, user_id)

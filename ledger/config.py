@@ -52,11 +52,19 @@ class Settings:
     demo_account_password: str = field(default="", repr=False)
     demo_account_name: str = "심사위원"
     demo_invite_code: str = "TEST-TEST"
+    demo_mcp_url: str = ""
+    demo_mcp_api_key: str = field(default="", repr=False)
+    demo_bma_agent_url: str = ""
+    demo_bma_api_key: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "demo_account_email", self.demo_account_email.strip())
         object.__setattr__(self, "demo_account_name", self.demo_account_name.strip())
         object.__setattr__(self, "demo_invite_code", self.demo_invite_code.strip())
+
+    @property
+    def demo_remote_mcp_enabled(self) -> bool:
+        return bool(self.demo_account_email and self.demo_account_password and self.demo_mcp_url and self.demo_mcp_api_key)
 
     @classmethod
     def from_env(cls):
@@ -88,6 +96,10 @@ class Settings:
             demo_account_password=os.getenv("DEMO_ACCOUNT_PASSWORD", ""),
             demo_account_name=os.getenv("DEMO_ACCOUNT_NAME", "").strip() or cls.demo_account_name,
             demo_invite_code=os.getenv("DEMO_INVITE_CODE", "").strip() or cls.demo_invite_code,
+            demo_mcp_url=os.getenv("DEMO_MCP_URL", "").strip(),
+            demo_mcp_api_key=os.getenv("DEMO_MCP_API_KEY", "").strip(),
+            demo_bma_agent_url=os.getenv("DEMO_BMA_AGENT_URL", "").strip(),
+            demo_bma_api_key=os.getenv("DEMO_BMA_API_KEY", "").strip(),
         )
 
     def validate(self) -> None:
@@ -99,13 +111,19 @@ class Settings:
         if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None
                 or endpoint.query or endpoint.fragment):
             raise ValueError("LETSUR_BASE_URL must be an HTTPS URL without credentials, query or fragment")
-        if self.bma_agent_url:
-            bma = urlsplit(self.bma_agent_url)
-            local_host = bma.hostname in {"127.0.0.1", "localhost", "::1"}
+        for name, url in (
+            ("BMA_AGENT_URL", self.bma_agent_url),
+            ("DEMO_MCP_URL", self.demo_mcp_url),
+            ("DEMO_BMA_AGENT_URL", self.demo_bma_agent_url),
+        ):
+            if not url:
+                continue
+            endpoint = urlsplit(url)
+            local_host = endpoint.hostname in {"127.0.0.1", "localhost", "::1"}
             allowed_schemes = {"http", "https"} if local_host and not (self.public_origin or self.secure_cookie) else {"https"}
-            if (bma.scheme not in allowed_schemes or not bma.hostname or bma.username is not None
-                    or bma.query or bma.fragment):
-                raise ValueError("BMA_AGENT_URL must be a valid HTTPS URL without credentials, query or fragment")
+            if (endpoint.scheme not in allowed_schemes or not endpoint.hostname or endpoint.username is not None
+                    or endpoint.query or endpoint.fragment):
+                raise ValueError(f"{name} must be a valid HTTPS URL without credentials, query or fragment")
         if bool(self.demo_account_email) != bool(self.demo_account_password):
             raise ValueError("DEMO_ACCOUNT_EMAIL and DEMO_ACCOUNT_PASSWORD must be set together")
         if self.demo_account_email:

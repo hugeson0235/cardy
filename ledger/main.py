@@ -13,6 +13,7 @@ from .assistant_gateway import LetsurGateway
 from .codef import DemoMockProvider, create_provider
 from .config import Settings
 from .db import Database
+from .demo_proxy import DemoMcpProxy, SCHEMA as DEMO_PROXY_SCHEMA
 
 
 _STATIC = Path(__file__).resolve().parent / "static"
@@ -39,7 +40,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        db.initialize(identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA, fx.SCHEMA, demo.SCHEMA)
+        db.initialize(
+            identity.SCHEMA, cards.SCHEMA, groups.SCHEMA, categories.SCHEMA, fx.SCHEMA, demo.SCHEMA,
+            DEMO_PROXY_SCHEMA,
+        )
         cards.migrate_cards(db)
         groups.migrate_groups(db)
         categories.migrate_categories(db)
@@ -56,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             demo_service.ensure_initialized()
         app.state.card_service = card_service
         app.state.demo_service = demo_service
+        app.state.demo_proxy = DemoMcpProxy(db, settings, card_service.cipher) if settings.demo_remote_mcp_enabled else None
         stopped = asyncio.Event()
         tasks = [asyncio.create_task(categories.category_worker(db, app.state.gateway, stopped, mode=settings.codef_mode))]
         if settings.sync_enabled:

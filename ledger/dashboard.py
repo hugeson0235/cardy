@@ -12,7 +12,7 @@ from pydantic import AliasChoices, BaseModel, Field, ValidationError, field_vali
 
 from .db import Database
 from .groups import RecordId, _membership
-from .identity import require_user
+from .identity import require_web_session
 from .issuers import issuer_display_name
 
 
@@ -34,7 +34,9 @@ class DashboardQuery(BaseModel):
         default=None, ge=1, le=2**63 - 1,
         description="가계부 응답의 cards에 포함된 카드 ID. 생략 시 조회 범위는 전체 카드입니다.",
     )
-    date_filter: date | None = Field(default=None, validation_alias=AliasChoices("date", "day"))
+    date_filter: date | None = Field(
+        default=None, validation_alias=AliasChoices("date", "day"), serialization_alias="date",
+    )
     limit: int = Field(default=100, ge=1, le=200)
     offset: int = Field(default=0, ge=0)
 
@@ -310,8 +312,12 @@ def get_group_dashboard(
 
 @router.get("/personal")
 def personal_dashboard(
-    request: Request, query: Annotated[DashboardQuery, Query()], user: dict = Depends(require_user),
+    request: Request, query: Annotated[DashboardQuery, Query()], session=Depends(require_web_session),
 ) -> dict:
+    proxy, user = session
+    if proxy is not None:
+        arguments = query.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return proxy.call_tool(request, "dashboard_personal", arguments)
     state = request.app.state
     service = state.card_service
     today = service.clock().astimezone(_KST).date()
@@ -321,8 +327,11 @@ def personal_dashboard(
 @router.get("/groups/{group_id}")
 def group_dashboard(
     group_id: RecordId, request: Request, query: Annotated[GroupDashboardQuery, Query()],
-    user: dict = Depends(require_user),
+    session=Depends(require_web_session),
 ) -> dict:
+    proxy, user = session
+    if proxy is not None:
+        return proxy.group_dashboard(request, group_id, query)
     state = request.app.state
     service = state.card_service
     today = service.clock().astimezone(_KST).date()

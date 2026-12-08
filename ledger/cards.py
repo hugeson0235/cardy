@@ -25,7 +25,7 @@ from .categories import MAJOR_NAMES, _MINOR_PARENTS, classify_rules_for_user, se
 from .codef import Approval, CardProvider, ProviderCard, ProviderError, normalized_card_number
 from .db import Database
 from .fx import FxError, FxService, currency_places, to_krw_minor
-from .identity import require_user
+from .identity import get_demo_proxy, require_user
 from .issuers import ISSUERS, MANUAL_ISSUER, MANUAL_ISSUER_NAME, PASSWORD_ISSUERS, issuer_display_name
 
 
@@ -1309,12 +1309,20 @@ class RegisterRequest(BaseModel):
 
 @router.get("")
 def get_cards(request: Request):
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "cards_list", {})
     user = require_user(request)
     return request.app.state.card_service.overview(user["id"])
 
 
 @router.post("/connections")
 def connect_cards(body: ConnectRequest, request: Request):
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "cards_connect", {
+            "issuer": body.issuer, "username": body.username, "password": body.password.get_secret_value(),
+        })
     user = require_user(request)
     try:
         return request.app.state.card_service.connect(
@@ -1333,6 +1341,9 @@ def connect_cards(body: ConnectRequest, request: Request):
 
 @router.delete("/connections/{issuer}")
 def disconnect_cards(issuer: str, request: Request):
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "cards_disconnect", {"issuer": issuer})
     user = require_user(request)
     try:
         return request.app.state.card_service.disconnect(user["id"], issuer)
@@ -1346,6 +1357,9 @@ def disconnect_cards(issuer: str, request: Request):
 
 @router.post("/register")
 def register_cards(body: RegisterRequest, request: Request):
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "cards_register", {"card_ids": body.card_ids})
     user = require_user(request)
     try:
         return request.app.state.card_service.register(user["id"], body.card_ids)
@@ -1360,6 +1374,9 @@ def register_cards(body: RegisterRequest, request: Request):
 
 @router.post("/refresh")
 def refresh_cards(request: Request, issuer: Annotated[str | None, Query(pattern=r"^\d{4}$")] = None):
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "cards_refresh", {"issuer": issuer})
     user = require_user(request)
     try:
         return request.app.state.card_service.refresh(user["id"], issuer=issuer)
@@ -1374,6 +1391,9 @@ def refresh_cards(request: Request, issuer: Annotated[str | None, Query(pattern=
 
 @router.delete("/{card_id}/registration")
 def unregister_card(card_id: Annotated[int, Path(ge=1, le=2**63 - 1)], request: Request):
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "cards_unregister", {"card_id": card_id})
     user = require_user(request)
     try:
         return request.app.state.card_service.unregister(user["id"], card_id)
@@ -1407,23 +1427,18 @@ class CreateManualTransactionRequest(BaseModel):
 
 @transactions_router.post("", status_code=201)
 def create_transaction(body: CreateManualTransactionRequest, request: Request):
+    arguments = body.model_dump()
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "transaction_create", arguments)
     user = require_user(request)
-    return request.app.state.card_service.create_manual_transaction(
-        user["id"],
-        occurred_on=body.occurred_on,
-        occurred_at=body.occurred_at,
-        merchant=body.merchant,
-        amount=body.amount,
-        currency=body.currency,
-        krw_amount=body.krw_amount,
-        card_id=body.card_id,
-        kind=body.kind,
-        major_id=body.major_id,
-        minor_id=body.minor_id,
-    )
+    return request.app.state.card_service.create_manual_transaction(user["id"], **arguments)
 
 
 @transactions_router.delete("/{transaction_id}")
 def delete_transaction(transaction_id: Annotated[int, Path(ge=1, le=2**63 - 1)], request: Request):
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "transaction_delete", {"transaction_id": transaction_id})
     user = require_user(request)
     return request.app.state.card_service.delete_manual_transaction(user["id"], transaction_id)

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .assistant_gateway import GatewayError, LetsurGateway
 from .category_evidence import MerchantEvidence, assess_merchant, merchant_hints
 from .db import Database
-from .identity import require_user
+from .identity import get_demo_proxy, require_user
 
 
 TAXONOMY = (
@@ -506,12 +506,20 @@ CategoryTransactionId = Annotated[int, Path(ge=1, le=_MAX_TRANSACTION_ID)]
 
 @router.get("/categories")
 def list_categories(request: Request):
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "categories_list", {})
     require_user(request)
     return {"categories": list_category_catalog()}
 
 
 @router.put("/transactions/{transaction_id}/category")
 def edit_category(transaction_id: CategoryTransactionId, body: CategoryEdit, request: Request):
+    proxy = get_demo_proxy(request)
+    if proxy is not None:
+        return proxy.call_tool(request, "transaction_update_category", {
+            "transaction_id": transaction_id, "major_id": body.major_id, "minor_id": body.minor_id,
+        })
     user = require_user(request)
     state = request.app.state
     mode = state.card_service.mode_for_user(user["id"])

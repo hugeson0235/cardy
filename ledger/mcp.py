@@ -167,7 +167,10 @@ TOOLS = {
         free_text_argument="name",
     ),
     "auth_login": Tool(LoginInput, "가입 이메일과 비밀번호를 인증하여 Cardy 세션 토큰을 발급합니다."),
-    "auth_logout": Tool(SessionInput, "현재 Cardy 인증 세션을 종료하고 세션 토큰을 무효화합니다."),
+    "auth_logout": Tool(
+        SessionInput, "현재 사용자의 모든 Cardy 인증 세션을 종료하고 세션 토큰을 무효화합니다. "
+        "테스트 계정인 경우 카드·거래·그룹 데이터가 초기 상태로 복구되며 응답의 demo_reset 필드로 결과를 반환합니다.",
+    ),
     "auth_me": Tool(SessionInput, "인증 세션에 해당하는 Cardy 사용자 정보와 이메일을 반환합니다."),
     "cards_list": Tool(
         SessionInput, "카드사 연결 상태, 보유 카드 목록, 카드 조회 모드와 카드사별 공식 계정 복구 링크 및 이용 정보를 반환합니다.",
@@ -232,16 +235,27 @@ def _run_tool(request: Request, name: str, user: dict | None, args: dict):
             user, token = identity.login_user(db, **args)
         return {"session_token": token, "user": user}
 
-    token = args.pop("session_token")
+    args.pop("session_token")
     user_id = user["id"]
     mode = service.mode_for_user(user_id)
     match name:
         case "auth_logout":
-            identity.logout_session(db, token)
+            identity.logout_all_sessions(db, user_id)
             demo_service = getattr(state, "demo_service", None)
-            if demo_service is not None:
-                demo_service.reset_if_demo_user(user_id)
-            return {"ok": True}
+            demo_reset = bool(demo_service is not None and demo_service.reset_if_demo_user(user_id))
+            if demo_reset:
+                return {
+                    "ok": True,
+                    "all_sessions_revoked": True,
+                    "demo_reset": True,
+                    "message": "모든 인증 세션이 종료되었으며, 테스트 계정의 카드·거래·그룹 데이터가 초기 상태로 복구되었습니다.",
+                }
+            return {
+                "ok": True,
+                "all_sessions_revoked": True,
+                "demo_reset": False,
+                "message": "모든 인증 세션이 종료되었습니다.",
+            }
         case "auth_me":
             return {"user": user}
         case "cards_list":

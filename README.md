@@ -18,7 +18,7 @@
   <p>
     <img src="https://img.shields.io/badge/REST%20API-26-2374C9?style=flat-square" alt="REST API 26개" />
     <img src="https://img.shields.io/badge/MCP%20tools-23-2374C9?style=flat-square" alt="MCP 도구 23개" />
-    <img src="https://img.shields.io/badge/Backend%20tests-194-2374C9?style=flat-square" alt="백엔드 테스트 194개" />
+    <img src="https://img.shields.io/badge/Backend%20tests-195-2374C9?style=flat-square" alt="백엔드 테스트 195개" />
     <img src="https://img.shields.io/badge/Notion%20themes-10-2374C9?style=flat-square" alt="Notion 테마 10종" />
   </p>
   <p>
@@ -303,7 +303,7 @@ cardy/
 │   ├── knowledge/              # Knowledge RAG용 국내 7개 카드사 혜택·전월 실적 문서
 │   ├── be-myagent-guide.md     # Be My Agent MCP 연결 및 도구 23개 레퍼런스 가이드
 │   └── be-myagent-multi-agent.md # Be My Agent cardy 에이전트·하네스·Knowledge·가드레일 구성 가이드
-├── tests/                   # 백엔드 단위·통합 테스트 (194개)
+├── tests/                   # 백엔드 단위·통합 테스트 (195개)
 ├── Dockerfile               # Be My Agent 「MCP Server 배포」(Git 소스 빌드)용 컨테이너 이미지
 ├── .env.example
 └── LICENSE
@@ -368,7 +368,7 @@ npm --prefix frontend run publish:ui
 ## 테스트 및 빌드 검증
 
 ```bash
-# 백엔드 단위·통합 테스트 (194개)
+# 백엔드 단위·통합 테스트 (195개)
 .venv/bin/python -m unittest discover -s tests -v
 
 # 프런트엔드 타입체크 및 프로덕션 빌드

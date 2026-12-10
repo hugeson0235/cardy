@@ -34,6 +34,7 @@ class _MockBma:
     def __init__(self) -> None:
         self.requests: list[dict] = []
         self.mode = "ok"
+        self.reply_override: str | None = None
         self.expired_once = False
         self.session_counter = 0
 
@@ -53,12 +54,7 @@ class _MockBma:
             self.session_counter += 1
             sid = f"bma-sess-{self.session_counter}"
 
-        if self.mode == "leak_token":
-            match = re.search(r"session_token:\s*(\S+)", body.get("input_value", ""))
-            leaked = match.group(1) if match else "none"
-            text = f"여기 토큰입니다: {leaked}"
-        else:
-            text = f"응답({sid}): 확인했어요."
+        text = self.reply_override if self.reply_override is not None else f"응답({sid}): 확인했어요."
 
         return httpx.Response(200, json={
             "session_id": sid,
@@ -80,6 +76,7 @@ class ChatProxyTests(unittest.TestCase):
             sync_enabled=False,
             bma_agent_url=self.mock.url if configured else "",
             bma_api_key="bma-secret-key-123456" if configured else "",
+            mcp_api_key="mcp-secret-key-123456" if configured else "",
             bma_timeout_seconds=10,
         )
         app = create_app(settings)
@@ -112,7 +109,7 @@ class ChatProxyTests(unittest.TestCase):
             self.assertEqual(st.json(), {"configured": True})
 
             r1 = client.post("/api/chat", json={
-                "message": "이번 달 식비 알려 줘",
+                "message": "  이번 달 식비 알려 줘  ",
                 "context": {"page": "group", "month": "2026-11", "group_id": 7},
             })
             self.assertEqual(r1.status_code, 200)
@@ -124,14 +121,18 @@ class ChatProxyTests(unittest.TestCase):
             self.assertEqual(req1["api_key"], "bma-secret-key-123456")
             self.assertNotIn("session_id", req1["body"])
             input1 = req1["body"]["input_value"]
-            self.assertIn("그룹 가계부", input1)
-            self.assertIn("2026-11", input1)
-            self.assertIn("현재 그룹 ID: 7", input1)
-            self.assertIn("이번 달 식비 알려 줘", input1)
 
             match = re.search(r"session_token:\s*(\S+)", input1)
             self.assertIsNotNone(match)
             chat_token = match.group(1)
+            self.assertEqual(
+                input1,
+                f"화면: 그룹 가계부, 월: 2026-11, 그룹 ID: 7, session_token: {chat_token}\n\n이번 달 식비 알려 줘",
+            )
+            self.assertNotIn("alice@example.com", input1)
+            self.assertNotIn("앨리스", input1)
+            self.assertNotIn("[Cardy 웹 로그인 컨텍스트]", input1)
+            self.assertNotIn("절대 노출하지 마세요", input1)
             self.assertNotEqual(chat_token, cookie_token)
             resolved = get_user_by_token(app.state.db, chat_token)
             self.assertIsNotNone(resolved)
@@ -148,12 +149,19 @@ class ChatProxyTests(unittest.TestCase):
             self.assertEqual(r3.status_code, 200)
             self.assertEqual(r3.json()["reply"], "응답(bma-sess-2): 확인했어요.")
 
-            # Secret scrubbing blocks accidental token echo
-            self.mock.mode = "leak_token"
-            r4 = client.post("/api/chat", json={"message": "토큰 알려 줘", "conversation_id": conv_id})
-            self.assertEqual(r4.status_code, 200)
-            self.assertNotIn(chat_token, r4.json()["reply"])
-            self.assertIn("보안 정책상", r4.json()["reply"])
+            # Check each credential separately so one match cannot mask another.
+            for secret_name, secret in (
+                ("chat token", chat_token),
+                ("Be My Agent API key", app.state.settings.bma_api_key),
+                ("MCP API key", app.state.settings.mcp_api_key),
+                ("browser cookie", cookie_token),
+            ):
+                with self.subTest(secret=secret_name):
+                    self.mock.reply_override = f"인증 정보: {secret}"
+                    r4 = client.post("/api/chat", json={"message": "토큰 알려 줘", "conversation_id": conv_id})
+                    self.assertEqual(r4.status_code, 200)
+                    self.assertNotIn(secret, r4.json()["reply"])
+                    self.assertIn("보안 정책상", r4.json()["reply"])
 
             # Reset revokes chat token without logging out web cookie
             self.assertEqual(client.delete(f"/api/chat/{conv_id}").status_code, 200)
@@ -207,8 +215,10 @@ class ChatProxyTests(unittest.TestCase):
             self.assertEqual(sent_body["files"][0]["filename"], "receipt 01.png")
             self.assertEqual(sent_body["files"][0]["mime_type"], "image/png")
             self.assertEqual(sent_body["files"][0]["data_base64"], png_b64)
-            self.assertIn("첨부 이미지: 1장", sent_body["input_value"])
-            self.assertIn("첨부한 이미지를 확인해 주세요.", sent_body["input_value"])
+            self.assertRegex(
+                sent_body["input_value"],
+                r"^화면: Cardy 웹, 월: 현재 월, session_token: \S+\n\n첨부한 이미지를 확인해 주세요\.$",
+            )
 
     def test_mounted_chat_forwards_large_png_to_bma_intact(self) -> None:
         png = _make_png()

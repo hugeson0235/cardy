@@ -337,7 +337,12 @@ class DemoAccountTest(unittest.TestCase):
                     self.assertEqual(self.assert_json(self.client.post("/api/auth/logout")), {"ok": True})
                     self.assertEqual(self.assert_json(self.client.get("/api/auth/me")), {"user": None})
                 else:
-                    self.assertEqual(self.call("auth_logout", session_token=token), {"ok": True})
+                    self.assertEqual(self.call("auth_logout", session_token=token), {
+                        "ok": True,
+                        "all_sessions_revoked": True,
+                        "demo_reset": True,
+                        "message": "모든 인증 세션이 종료되었으며, 테스트 계정의 카드·거래·그룹 데이터가 초기 상태로 복구되었습니다.",
+                    })
                     self.call("auth_me", session_token=token, error=True)
 
                 self.assertEqual(self.login(), user)

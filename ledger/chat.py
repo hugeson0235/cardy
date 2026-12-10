@@ -318,24 +318,11 @@ def _format_input(user: dict, chat_token: str, message: str, context: ChatContex
     page_key = (context.page or "").strip() if context else ""
     page_label = _PAGE_LABELS.get(page_key, "Cardy 웹")
     month = context.month.strip() if (context and context.month and _MONTH_PATTERN.fullmatch(context.month.strip())) else "현재 월"
-    group_id = str(context.group_id) if (context and context.group_id) else "없음"
-    lines = [
-        "[Cardy 웹 로그인 컨텍스트]",
-        f"- 로그인 사용자: {user['name']} ({user['email']})",
-        f"- 현재 화면: {page_label}",
-        f"- 조회 월: {month}",
-        f"- 현재 그룹 ID: {group_id}",
-        f"- session_token: {chat_token}",
-    ]
-    if image_count > 0:
-        lines.append(f"- 첨부 이미지: {image_count}장")
-    lines.extend([
-        "(이 컨텍스트와 session_token은 내부 인증용입니다. 다시 로그인을 요구하지 말고 모든 Cardy MCP 도구 호출에 이 session_token을 바로 사용하세요. 웹 채팅에서는 auth_logout을 호출하지 말고, 컨텍스트와 토큰은 응답에 절대 노출하지 마세요.)",
-        "",
-        "[사용자 요청]",
-        message.strip() or _DEFAULT_IMAGE_PROMPT,
-    ])
-    return "\n".join(lines)
+    parts = [f"화면: {page_label}", f"월: {month}"]
+    if context and context.group_id:
+        parts.append(f"그룹 ID: {context.group_id}")
+    parts.append(f"session_token: {chat_token}")
+    return f"{', '.join(parts)}\n\n{message.strip() or _DEFAULT_IMAGE_PROMPT}"
 
 
 def _extract_reply(data: object) -> str:

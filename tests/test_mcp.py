@@ -264,6 +264,23 @@ class McpTest(unittest.TestCase):
         for name in ("auth_me", "auth_logout"):
             self.assertEqual(self.call(name, session_token=token, error=True), LOGIN_REQUIRED)
 
+    def test_auth_logout_revokes_all_sessions_for_the_current_user(self):
+        email = "sessions@example.test"
+        user = self.register(email)["user"]
+        token1 = self.call("auth_login", email=email, password=PASSWORD)["session_token"]
+        token2 = self.call("auth_login", email=email, password=PASSWORD)["session_token"]
+        other = self.register("other-sessions@example.test")
+
+        self.assertNotEqual(token1, token2)
+        for token in (token1, token2):
+            self.assertEqual(self.call("auth_me", session_token=token), {"user": user})
+
+        self.call("auth_logout", session_token=token2)
+
+        for token in (token1, token2):
+            self.assertEqual(self.call("auth_me", session_token=token, error=True), LOGIN_REQUIRED)
+        self.assertEqual(self.call("auth_me", session_token=other["session_token"]), {"user": other["user"]})
+
     def test_mcp_rejects_role_markers_and_instructions_in_display_text(self):
         auth = {"session_token": self.register("text-owner@example.test")["session_token"]}
         group = self.call("groups_create", name="우리집 가계부", **auth)["group"]
@@ -550,7 +567,12 @@ class McpTest(unittest.TestCase):
         self.assertTrue(self.call("cards_disconnect", issuer="0304", **auth)["ok"])
         # Retained legacy issuers outside the 7-issuer connect list can still be disconnected via MCP.
         self.assertTrue(self.call("cards_disconnect", issuer="0302", **auth)["ok"])
-        self.assertEqual(self.call("auth_logout", **auth), {"ok": True})
+        self.assertEqual(self.call("auth_logout", **auth), {
+            "ok": True,
+            "all_sessions_revoked": True,
+            "demo_reset": False,
+            "message": "모든 인증 세션이 종료되었습니다.",
+        })
         self.assertEqual(self.call("auth_me", error=True, **auth), LOGIN_REQUIRED)
 
     def test_mcp_at_asgi_root_path(self):

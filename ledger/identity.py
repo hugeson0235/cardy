@@ -160,6 +160,11 @@ def logout_session(db: Database, token: str | None) -> None:
             connection.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
 
 
+def logout_all_sessions(db: Database, user_id: int) -> int:
+    with db.write() as connection:
+        return connection.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,)).rowcount
+
+
 def get_user_by_token(db: Database, token: str | None) -> dict | None:
     if not token or not TOKEN_PATTERN.fullmatch(token):
         return None

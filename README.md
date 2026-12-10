@@ -8,6 +8,7 @@
   </p>
   <p>
     <a href="https://hwangjang.com/cardy/"><img src="https://img.shields.io/badge/Live%20Demo-Cardy-2563EB?style=flat-square" alt="Live Demo" /></a>
+    <a href="https://youtu.be/jHYF7F__Me0"><img src="https://img.shields.io/badge/YouTube-%EC%8B%9C%EC%97%B0%20%EC%98%81%EC%83%81-FF0000?style=flat-square&amp;logo=youtube&amp;logoColor=white" alt="Cardy 시연 영상 (YouTube)" /></a>
     <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python 3.11+" />
     <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&amp;logo=react&amp;logoColor=white" alt="React 19" />
     <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white" alt="FastAPI" />
@@ -22,7 +23,7 @@
   </p>
   <p>
     <a href="https://hwangjang.com/cardy/">라이브 서비스</a> ·
-    <a href="#데모-영상">데모 영상</a> ·
+    <a href="#시연-영상">시연 영상</a> ·
     <a href="#주요-기능">주요 기능</a> ·
     <a href="#uiux-쇼케이스">UI/UX 쇼케이스</a> ·
     <a href="#시스템-아키텍처">아키텍처</a> ·
@@ -40,7 +41,20 @@
 
 ---
 
-## 데모 영상
+## 시연 영상
+
+<div align="center">
+  <a href="https://youtu.be/jHYF7F__Me0">
+    <img src="https://img.youtube.com/vi/jHYF7F__Me0/maxresdefault.jpg" alt="Cardy 시연 영상 (YouTube에서 보기)" width="100%" />
+  </a>
+  <p>
+    <a href="https://youtu.be/jHYF7F__Me0"><strong>▶ YouTube에서 전체 시연 영상 보기 ↗</strong></a>
+    &nbsp;·&nbsp;
+    <a href="https://hwangjang.com/cardy/"><strong>라이브 서비스 체험하기 ↗</strong></a>
+  </p>
+</div>
+
+### UI 인터랙션 미리보기
 
 <div align="center">
   <picture>
@@ -57,12 +71,10 @@
     </sub>
   </p>
   <p>
-    전체 해상도 데모 (MP4 · 1280×764) ·
+    전체 해상도 UI 데모 (MP4 · 1280×764) ·
     <a href="docs/assets/cardy-demo-light.mp4"><strong>라이트 모드에서 시작</strong></a>
     &nbsp;·&nbsp;
     <a href="docs/assets/cardy-demo-dark.mp4"><strong>다크 모드에서 시작</strong></a>
-    &nbsp;·&nbsp;
-    <a href="https://hwangjang.com/cardy/"><strong>라이브 서비스 체험하기 ↗</strong></a>
   </p>
 </div>
 
@@ -321,7 +333,7 @@ npm --prefix frontend run publish:ui
 2. **카드 관리**에서 카드사를 선택합니다. 기본 `CODEF_MODE=mock` 환경에서는 아이디·비밀번호에 각각 `test`를 입력하면 샘플 카드를 바로 연결할 수 있습니다.
 3. 원하는 카드를 등록하면 **내 가계부**에 샘플 거래와 차트·달력이 즉시 표시됩니다.
 
-프런트엔드를 핫 리로드로 개발할 때는 백엔드를 실행한 상태에서 별도 터미널에 `npm --prefix frontend run dev`를 실행합니다. 웹 내장 `Cardy Agent` 채팅을 활성화하려면 `.env`에 `BMA_AGENT_URL`과 `BMA_API_KEY`를 설정합니다.
+프런트엔드를 핫 리로드로 개발할 때는 백엔드를 실행한 상태에서 별도 터미널에 `npm --prefix frontend run dev`를 실행합니다. 웹 내장 `Cardy Agent` 채팅을 활성화하려면 `.env`에 `BMA_AGENT_URL`·`BMA_API_KEY`(Be My Agent) 또는 `LETSUR_API_KEY`·`LETSUR_CHAT_MODEL`(OpenAI 호환 게이트웨이)을 설정합니다.
 
 <details>
 <summary><strong>환경 변수 및 기본값 보기</strong></summary>
